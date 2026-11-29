@@ -632,7 +632,8 @@ export default function NlPipeline() {
 
   // ---- Step 1b: generate an editable draft without executing it -----------
   // Runs on Continue to SQL, or on Continue without classification after a
-  // failed classification. The classification is never added to the request.
+  // failed classification. The reviewed classification is sent with the
+  // question so the SQL returns data in the shape its format or forecast needs.
   const generateSql = async ({ withoutClassification = false } = {}) => {
     if (busy || !(classified || (withoutClassification && classificationFailed))) return;
     setGenerated(null); setSql(''); setGenError(null);
@@ -665,10 +666,17 @@ export default function NlPipeline() {
       return;
     }
     log('STEP 1', 'success', `Inputs valid. Requesting SQL generation for ${u.userId} using the pasted context.`);
-    log('NL-TO-SQL', 'info', 'Only the natural-language question and pasted NL-to-SQL rules are forwarded to the SQL service. The gateway keeps user and policy context for validation and execution.');
+    const chosen = withoutClassification ? null : {
+      intent: currentClassification.result.intent,
+      presentation_types: [...currentClassification.result.presentation_types],
+      prediction_needed: currentClassification.result.prediction_needed
+    };
+    log('NL-TO-SQL', 'info', chosen
+      ? 'The question, pasted NL-to-SQL rules and the classification are forwarded to the SQL service. The classification only shapes the result for its format or forecast. The gateway keeps user and policy context for validation and execution.'
+      : 'Only the natural-language question and pasted NL-to-SQL rules are forwarded to the SQL service. The gateway keeps user and policy context for validation and execution.');
 
     setGenState('loading');
-    const body = { question: q, user: u, policy: policy.value, rules: rules.value };
+    const body = { question: q, user: u, policy: policy.value, rules: rules.value, ...(chosen && { classification: chosen }) };
     log('NL-TO-SQL', 'info', 'POST /api/generate-sql → backend gateway. Generate a SQL draft for review before validation and execution.', body);
     const res = await postJson(GENERATE_SQL_URL, body, PIPELINE_TIMEOUT_MS);
 
@@ -686,9 +694,21 @@ export default function NlPipeline() {
     const metadata = pipeline.generation?.metadata || {};
     log('NL-TO-SQL', 'success', `SQL generated through the backend gateway in ${res.ms} ms.`, predicted);
     log('NL-TO-SQL', 'info', `Tokens: ${metadata.total_tokens ?? '?'} (prompt ${metadata.prompt_tokens ?? '?'}, completion ${metadata.completion_tokens ?? '?'}) · refinement attempts: ${metadata.refinement_attempts ?? 0} · self-healed: ${metadata.healed ? 'yes' : 'no'}.`, metadata);
+    const contract = metadata.output_contract;
+    if (contract) {
+      const shape = { TIME_SERIES: contract.forecast ? 'a forecast history (one value per period)' : 'one value per period', CATEGORY: 'a label and a value per category', SINGLE_VALUE: 'one row' }[contract.shape] || contract.shape;
+      const outcome = {
+        MET: ['success', `The SQL already returns ${shape}; it was not changed.`],
+        RESHAPED: ['warn', `The SQL was reshaped to return ${shape}. Its tables, joins, filters and measure were checked against the original. Review it before executing.`],
+        NOT_MET: ['warn', `The SQL could not be safely reshaped to return ${shape}; the original SQL is kept and the chosen format may not render.`],
+        UNCHECKED: ['info', 'The SQL shape could not be checked; the original SQL is kept.'],
+        SKIPPED: ['info', 'The SQL did not compile, so its shape was not changed.']
+      }[contract.status] || ['info', `Result shape: ${contract.status}.`];
+      log('NL-TO-SQL', outcome[0], outcome[1], contract);
+    }
     setGenerated({ sql: predicted, metadata, ms: res.ms, question: pipeline.question, userId: u.userId, context: { user: u, policy: policy.value, rules: rules.value }, injectedRules: pipeline.generation?.injectedRules,
-      // Kept apart from the SQL request; used only to present the executed result.
-      classification: withoutClassification ? null : { intent: currentClassification.result.intent, presentation_types: [...currentClassification.result.presentation_types], prediction_needed: currentClassification.result.prediction_needed } });
+      // The same classification shapes the SQL and presents the executed result.
+      classification: chosen });
     setSql(predicted);
     setGenState('pass');
     log('STEP 2', 'info', 'Review or edit the generated SQL, then click Validate & execute. Security and policy checks will run on the SQL in the editor before execution.');

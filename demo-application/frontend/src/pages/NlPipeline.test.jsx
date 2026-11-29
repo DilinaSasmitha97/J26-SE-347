@@ -29,6 +29,7 @@ const WAIT = { timeout: 3000 };
 const reply = (body, status = 200) => ({ ok: status < 400, status, text: async () => JSON.stringify(body) });
 const classified = (nlQuery, intent = 'KPI_SINGLE_VALUE', types = ['single_value'], prediction = false) =>
   ({ nl_query: nlQuery, intent, presentation_types: types, prediction_needed: prediction });
+const SINGLE_VALUE_CHOICE = { intent: 'KPI_SINGLE_VALUE', presentation_types: ['single_value'], prediction_needed: false };
 const bodiesFor = (fetch, url) => fetch.mock.calls.filter(([target]) => target === url).map(([, options]) => JSON.parse(options.body));
 
 function fakeFetch(classify = (body) => reply(classified(body.nl_query))) {
@@ -111,10 +112,10 @@ it('shows a loading state and the prediction requirement for a forecast question
   expect(within(card()).getByLabelText('Intent').textContent).toBe('Trend analysis');
 });
 
-it('Continue to SQL sends exactly the question and rules, keeps the classification, and context edits do not reclassify', async () => {
+it('Continue to SQL sends the question, rules and reviewed classification, and context edits do not reclassify', async () => {
   const fetch = fakeFetch(); vi.stubGlobal('fetch', fetch);
   render(<NlPipeline />); await generate();
-  expect(bodiesFor(fetch, GENERATE)).toEqual([{ question: 'How many employees?', user, policy, rules: null }]);
+  expect(bodiesFor(fetch, GENERATE)).toEqual([{ question: 'How many employees?', user, policy, rules: null, classification: SINGLE_VALUE_CHOICE }]);
   expect(bodiesFor(fetch, CLASSIFY)).toEqual([{ nl_query: 'How many employees?' }]);
   expect(within(card()).getByText('Single value')).toBeTruthy();
 
@@ -125,6 +126,18 @@ it('Continue to SQL sends exactly the question and rules, keeps the classificati
   expect(bodiesFor(fetch, CLASSIFY).length).toBe(1);
   expect(within(card()).getByText('Single value')).toBeTruthy();
   expect(continueButton().disabled).toBe(false);
+});
+
+it('reports when the SQL was reshaped for the chosen format', async () => {
+  const fetch = fakeFetch();
+  const base = fetch.getMockImplementation();
+  fetch.mockImplementation(async (url, options) => url === GENERATE ? reply({
+    sql, question: 'How many employees?', user, effectivePolicy: policy,
+    generation: { metadata: { output_contract: { shape: 'SINGLE_VALUE', forecast: false, status: 'RESHAPED' } }, injectedRules: null }
+  }) : base(url, options));
+  vi.stubGlobal('fetch', fetch);
+  render(<NlPipeline />); await generate();
+  expect(await screen.findByText(/reshaped to return one row/)).toBeTruthy();
 });
 
 it('cancels a classification when the question changes and ignores its late response', async () => {
@@ -228,7 +241,7 @@ it('starts and resets with empty context fields and uses pasted rules without ov
   const rules = { constraints: ['Order by headcount descending.'] };
   fireEvent.change(screen.getByLabelText('NL-to-SQL rules'), { target: { value: JSON.stringify(rules) } });
   await generate();
-  expect(bodiesFor(fetch, GENERATE)).toEqual([{ question: 'How many employees?', user, policy, rules }]);
+  expect(bodiesFor(fetch, GENERATE)).toEqual([{ question: 'How many employees?', user, policy, rules, classification: SINGLE_VALUE_CHOICE }]);
   expect(screen.getByLabelText('User policy').value).toBe(JSON.stringify(policy));
   expect(screen.getByLabelText('Authenticated user').value).toBe(JSON.stringify(user));
   expect(screen.getByLabelText('NL-to-SQL rules').value).toBe(JSON.stringify(rules));

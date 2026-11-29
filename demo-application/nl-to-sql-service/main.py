@@ -17,6 +17,7 @@ import prompts
 import llm
 import schema_extractor
 import refinement_loop
+import output_contract
 from entity_resolver import entity_resolver
 from relationship_mapper import relationship_mapper
 from exemplar_selector import exemplar_selector
@@ -44,12 +45,18 @@ def translate(
     use_entity_resolution: bool = True,
     use_relationship_mapping: bool = True,
     use_exemplars: bool = True,
-    num_exemplars: int = 2
+    num_exemplars: int = 2,
+    result_classification: dict = None
 ) -> tuple[str, dict]:
     """
     Standard contract function for Member 1 translator engine with self-correction,
     contextual entity value grounding (Task 4A), multi-hop relationship mapping (Task 4B),
     and DAIL-style dynamic few-shot exemplar selection (Task 2.5).
+
+    `result_classification` is the intent classifier's decision
+    ({intent, presentation_types, prediction_needed}). When given, the SQL is
+    checked, and if needed safely reshaped, so its result fits that format
+    (see output_contract.py). When omitted, generation is exactly as before.
     """
     full_schema_context = full_schema_meta or schema_meta
     trace("ENGINE INPUT", {"user_query": nl_query, "injected_rules": injected_rules,
@@ -197,6 +204,32 @@ def translate(
             token_stats["refinement_attempts"] = 0
             token_stats["healed"] = False
             token_stats["is_valid"] = True
+
+    # 5. Result-shape contract from the intent classification (optional).
+    # Runs after the normal pipeline, on its final SQL, which serves as the
+    # reference answer: a reshaped query is only returned if it preserves it.
+    if result_classification is not None:
+        reference_valid = token_stats.get("is_valid", True) if isinstance(token_stats, dict) else True
+        with time_block("Result-Shape Contract", parent_summary=profiler.categories if profiler else None, category="Output Contract"):
+            final_sql, contract_meta = output_contract.enforce(
+                nl_query=nl_query,
+                sql=final_sql,
+                classification=result_classification,
+                schema_meta=schema_meta,
+                dialect=active_dialect,
+                call_llm=llm.call_llm,
+                validate=lambda candidate: refinement_loop.dry_run_validate(candidate, db_conn),
+                clean_sql=refinement_loop.clean_sql_output,
+                injected_rules=injected_rules,
+                type_schema=full_schema_context,
+                reference_valid=reference_valid,
+                max_attempts=max_refinement_attempts,
+                profiler=profiler,
+            )
+        trace("OUTPUT CONTRACT", contract_meta)
+        if contract_meta is not None and isinstance(token_stats, dict):
+            token_stats["output_contract"] = contract_meta
+            token_stats["total_tokens"] = token_stats.get("total_tokens", 0) + contract_meta.get("tokens", 0)
 
     trace("FINAL FULL SQL QUERY", final_sql)
     trace("ENGINE OUTPUT METADATA", token_stats)

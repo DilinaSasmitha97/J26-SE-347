@@ -4,7 +4,7 @@ import time
 from typing import Optional, Any, Union
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from dotenv import load_dotenv
 
 import main
@@ -33,6 +33,17 @@ app.add_middleware(
 
 # ----------------- Data Models -----------------
 
+class ResultClassification(BaseModel):
+    """The intent classifier's decision for this question (presentation service).
+    Values are not restricted here: an intent or format this engine does not
+    know is ignored, so the SQL is then returned exactly as generated."""
+    model_config = ConfigDict(extra="ignore")
+
+    intent: str = Field(..., example="TREND_ANALYSIS")
+    presentation_types: list[str] = Field(..., min_length=1, example=["line_chart", "table"])
+    prediction_needed: StrictBool = Field(..., example=True)
+
+
 class TranslateRequest(BaseModel):
     user_query: str = Field(..., description="Natural language question from the user", example="List all active employees and their departments")
     db_id: Optional[str] = Field("default", description="Database identifier: default (multitenant_hr) or nemsuerp", example="default")
@@ -41,6 +52,10 @@ class TranslateRequest(BaseModel):
     use_pruning: Optional[bool] = Field(True, description="Whether to apply Task 1 schema pruning")
     enable_refinement: Optional[bool] = Field(True, description="Whether to apply Task 3 automated self-correction loop")
     max_refinement_attempts: Optional[int] = Field(2, description="Maximum self-correction refinement attempts")
+    result_classification: Optional[ResultClassification] = Field(
+        None, description="Optional intent classification. When given, the SQL is checked and, if needed, "
+                          "safely reshaped so its result fits the chosen format or forecast. Omit it for "
+                          "benchmark runs: generation is then unchanged.")
 
 class TranslateResponse(BaseModel):
     status: str
@@ -169,9 +184,10 @@ def translate_query(req: TranslateRequest):
             enable_refinement=req.enable_refinement,
             max_refinement_attempts=req.max_refinement_attempts,
             db_conn=conn,
-            full_schema_meta=schema_meta
+            full_schema_meta=schema_meta,
+            result_classification=req.result_classification.model_dump() if req.result_classification else None
         )
-        
+
         execution_time_ms = round((time.time() - start_time) * 1000, 2)
         if isinstance(token_stats, dict):
             token_stats["execution_time_ms"] = execution_time_ms

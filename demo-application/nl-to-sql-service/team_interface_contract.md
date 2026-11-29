@@ -85,6 +85,21 @@ User Query + JWT Token
       }
     }
     ```
+  * **Optional `result_classification` (result-shape contract):** the intent classifier's decision for the question, as returned by `/api/v4/classify-intent`. When present, the engine makes the result fit the chosen format or forecast without changing what the SQL answers (`output_contract.py`). When absent, generation is unchanged (benchmark runs omit it).
+    ```json
+    {
+      "user_query": "Predict monthly hires for the next 3 months",
+      "result_classification": { "intent": "TREND_ANALYSIS", "presentation_types": ["line_chart", "table"], "prediction_needed": true }
+    }
+    ```
+    | Classification | Result shape required |
+    |---|---|
+    | `prediction_needed: true` | One row per period (`period` keeps the year), one aggregated `value`, `GROUP BY` and `ORDER BY period ASC`, past data only, no `LIMIT` |
+    | `line_chart` | The same series; the question's own date filters and `LIMIT` are kept |
+    | `bar_chart` / `pie_chart` | A label column and a numeric value |
+    | `single_value` | Guaranteed to be exactly one row |
+
+    The SQL is generated exactly as before first, as the reference answer. A reshaped query is returned only if it compiles, has the shape, and keeps the reference's tables, joins, `WHERE`/`HAVING` conditions, measure and breakdown columns; otherwise the reference SQL is returned unchanged. The outcome is reported in `metadata.output_contract`: `status` is `MET` (already fit, unchanged), `RESHAPED`, `NOT_MET` (reference kept, `problems` listed), `UNCHECKED` (could not be analysed, such as a `UNION`) or `SKIPPED` (the reference did not compile). The original SQL is always in `reference_sql`.
 
   #### Endpoint 2: `POST /api/v1/ask`
   * **Summary:** End-to-end natural language query execution returning predicted SQL and live table rows with strict tenant isolation.

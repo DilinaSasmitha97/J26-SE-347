@@ -88,17 +88,25 @@ function policyToInjectedRules(policy) {
   return lines.join('\n');
 }
 
-async function translateQuestion(question, rules = null) {
+// `classification` is the intent classifier's decision for this question. When
+// given, the NL-to-SQL service makes the result fit that format or forecast
+// without changing what the SQL answers; it is never sent otherwise.
+async function translateQuestion(question, rules = null, classification = null) {
   const url = process.env.NL_SERVICE_URL || DEFAULT_NL_SERVICE_URL;
+  const body = { user_query: question, injected_rules: rules };
+  if (classification) {
+    body.result_classification = {
+      intent: classification.intent,
+      presentation_types: [...classification.presentation_types],
+      prediction_needed: classification.prediction_needed
+    };
+  }
   let response;
   try {
     response = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        user_query: question,
-        injected_rules: rules
-      }),
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(Number(process.env.NL_SERVICE_TIMEOUT_MS || 120000))
     });
   } catch (error) {

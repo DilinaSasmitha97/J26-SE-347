@@ -93,4 +93,32 @@ test('separate generation and execution workflow', async (t) => {
     }
     assert.equal(calls.length, 1);
   });
+
+  await t.test('a classification is forwarded so the SQL fits the chosen format, and nothing else is added', async () => {
+    const classification = { intent: 'TREND_ANALYSIS', presentation_types: ['line_chart', 'table'], prediction_needed: true };
+    const response = await post(server, '/api/generate-sql', {
+      question: 'Predict hires for the next 3 months', policy, user, rules: null,
+      classification: { ...classification, extra: 'never forwarded' }
+    });
+    assert.equal(response.status, 200);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(calls[1].body, {
+      user_query: 'Predict hires for the next 3 months', injected_rules: null, result_classification: classification
+    });
+    assert.equal(response.body.sql, draft);
+  });
+
+  await t.test('an invalid classification is rejected before translation', async () => {
+    for (const classification of [
+      { intent: 'NOT_AN_INTENT', presentation_types: ['table'], prediction_needed: false },
+      { intent: 'TREND_ANALYSIS', presentation_types: [], prediction_needed: false },
+      { intent: 'TREND_ANALYSIS', presentation_types: ['line_chart'], prediction_needed: 'yes' },
+      ['TREND_ANALYSIS']
+    ]) {
+      const response = await post(server, '/api/generate-sql', { question: 'Show hires', policy, user, classification });
+      assert.equal(response.status, 400);
+      assert.equal(response.body.code, 'INVALID_REQUEST');
+    }
+    assert.equal(calls.length, 2);
+  });
 });

@@ -298,8 +298,9 @@ function createApp(dependencies = {}) {
     }
   });
 
-  // Classification reads only the question. It needs no user, policy or rules,
-  // and its result is never added to the SQL-generation request.
+  // Classification reads only the question. It needs no user, policy or rules.
+  // Its result may be passed to /api/generate-sql so the SQL returns data in the
+  // shape the chosen format or forecast needs.
   app.post('/api/classify-intent', async (req, res) => {
     const request = intentClassificationService.validateClassificationRequest(req.body);
     if (request.error) return res.status(400).json({ code: 'INVALID_REQUEST', message: request.error });
@@ -334,10 +335,20 @@ function createApp(dependencies = {}) {
       });
     }
 
+    // Optional: the classification from /api/classify-intent for this question.
+    // It only shapes the result (period grouping, one value, ...); the SQL still
+    // passes every safety, policy and tenant check before it is executed.
+    const classification = req.body?.classification ?? null;
+    if (classification !== null) {
+      const problem = intentClassificationService.classificationChoiceProblem(classification)
+        || (typeof classification.prediction_needed !== 'boolean' ? 'classification.prediction_needed must be a Boolean' : null);
+      if (problem) return res.status(400).json({ code: 'INVALID_REQUEST', message: `Invalid classification: ${problem}.` });
+    }
+
     try {
       // Intent was classified in its own step (/api/classify-intent); generation
       // neither repeats it nor returns a result that could replace it.
-      const generation = await translateQuestion(question, rules);
+      const generation = await translateQuestion(question, rules, classification);
       return res.json({
         status: 'GENERATED',
         question,
