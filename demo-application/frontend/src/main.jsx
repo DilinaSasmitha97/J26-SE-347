@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import NlPipeline from './pages/NlPipeline.jsx';
+import WriteRequests from './pages/WriteRequests.jsx';
 import './index.css';
 
 // Hash routing keeps this a single static page: #/pipeline opens the
@@ -13,6 +14,7 @@ function Root() {
     window.addEventListener('hashchange', onChange);
     return () => window.removeEventListener('hashchange', onChange);
   }, []);
+  if (hash.startsWith('#/requests')) return <WriteRequests />;
   return hash.startsWith('#/pipeline') ? <NlPipeline /> : <App />;
 }
 

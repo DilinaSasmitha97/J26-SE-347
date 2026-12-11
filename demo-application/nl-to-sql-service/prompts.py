@@ -56,5 +56,55 @@ def generate_crp_prompt(
 
 /* Answer the following: {user_request} */
 SELECT"""
-    
+
     return prompt
+
+
+# Leading keywords the write prompt ends with; the model completes the statement.
+WRITE_PROMPT_LEADS = {
+    "UPDATE": "UPDATE",
+    "DELETE": "DELETE FROM",
+    "INSERT": "INSERT INTO",
+}
+
+
+def generate_write_prompt(
+    schema_context: str,
+    user_request: str,
+    operation: str,
+    injected_rules: str = None,
+    dialect: str = "mysql",
+    value_groundings: str = None,
+) -> str:
+    """
+    Prompt for a data modification request (UPDATE / DELETE / INSERT).
+
+    Kept apart from generate_crp_prompt so the read path is unchanged. The
+    statement produced here is never executed by this service: the security
+    gateway checks permissions, scopes it to the tenant, simulates it inside a
+    rolled-back transaction and only runs it after a higher role approves.
+    """
+    operation = (operation or "").upper().strip()
+    if operation not in WRITE_PROMPT_LEADS:
+        raise ValueError(f"Unsupported write operation: {operation!r}")
+    dialect_name = get_dialect_display_name(dialect)
+
+    rules_block = ""
+    if injected_rules and str(injected_rules).strip():
+        rules_block = f"\n/* Injected Authorization & Security Rules:\n{injected_rules}\n*/\n"
+    grounding_block = ""
+    if value_groundings and str(value_groundings).strip():
+        grounding_block = f"\n{value_groundings.strip()}\n"
+
+    return f"""Complete a single {dialect_name} {operation} statement only and with no explanation.
+-- Rule 1: Write exactly one {operation} statement that targets exactly one table. No JOINs, no subqueries, no INSERT ... SELECT.
+-- Rule 2: UPDATE and DELETE must have a WHERE clause that matches only the rows the request identifies.
+-- Rule 3: Use the literal values given in the request. Do not change columns the request does not mention.
+-- Rule 4: Map business words to the real column names in the schema (for example "employee id" -> the employee primary key column).
+
+/* Given the following database schema:
+{schema_context}
+*/{rules_block}{grounding_block}
+
+/* Perform the following data change: {user_request} */
+{WRITE_PROMPT_LEADS[operation]}"""

@@ -1,0 +1,11 @@
+{
+  "policyId": "hrms-employee-read-only-demo",
+  "version": "1.0",
+  "role": "EMPLOYEE",
+  "allowedOperations": ["SELECT"],
+  "allowedTables": ["employees"],
+  "deniedColumns": ["employees.national_id_number", "employees.date_of_birth"],
+  "rowRules": [
+    { "table": "employees", "field": "tenant_id", "operator": "=", "valueFrom": "tenantId" }
+  ]
+}

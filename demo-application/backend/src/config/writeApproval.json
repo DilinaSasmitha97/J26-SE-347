@@ -1,0 +1,16 @@
+{
+  "_comment": "Data modification approval routing. A request raised by a role is approved by a user whose role level is at least that of approverRoles[role], in the same tenant, and never by the requester. Writes still need the operation in the requester's policy allowedOperations.",
+  "roleLevels": {
+    "EMPLOYEE": 1,
+    "MANAGER": 2,
+    "ADMIN": 3
+  },
+  "approverRoles": {
+    "EMPLOYEE": "MANAGER",
+    "MANAGER": "ADMIN",
+    "ADMIN": "ADMIN"
+  },
+  "maxAffectedRows": 50,
+  "simulationTtlMinutes": 15,
+  "requestTtlHours": 72
+}

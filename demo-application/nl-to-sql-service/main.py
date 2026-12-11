@@ -203,6 +203,84 @@ def translate(
     return final_sql, token_stats
 
 
+WRITE_OPERATIONS = ("UPDATE", "DELETE", "INSERT")
+
+
+def clean_write_output(raw_output: str, operation: str) -> str:
+    """Strip code fences and restore the leading keyword the prompt ended with."""
+    clean = (raw_output or "").strip()
+    if clean.startswith("```sql"):
+        clean = clean[6:].strip()
+    elif clean.startswith("```"):
+        clean = clean[3:].strip()
+    if clean.endswith("```"):
+        clean = clean[:-3].strip()
+    # Keep only the first statement; the gateway rejects stacked statements anyway.
+    clean = clean.split(";")[0].strip()
+    lead = prompts.WRITE_PROMPT_LEADS[operation]
+    if not re.match(r"^(UPDATE|DELETE|INSERT)\b", clean, re.IGNORECASE):
+        clean = f"{lead} {clean}"
+    return clean
+
+
+def translate_write(
+    nl_query: str,
+    schema_meta: str,
+    operation: str,
+    injected_rules: str = None,
+    profiler=None,
+    use_pruning: bool = True,
+    db_conn=None,
+    full_schema_meta: str = None,
+    dialect: str = None,
+    use_entity_resolution: bool = True,
+) -> tuple[str, dict]:
+    """
+    Translate a data modification request into one UPDATE / DELETE / INSERT.
+
+    Reuses value grounding and schema pruning from translate(). The SELECT-only
+    refinement loop is skipped: the security gateway validates, simulates in a
+    rolled-back transaction, and requires approval before anything is written.
+    """
+    operation = (operation or "").upper().strip()
+    if operation not in WRITE_OPERATIONS:
+        raise ValueError(f"operation must be one of {', '.join(WRITE_OPERATIONS)}")
+    full_schema_context = full_schema_meta or schema_meta
+    active_dialect = dialect or refinement_loop.connection_dialect(db_conn)
+    trace("WRITE ENGINE INPUT", {"user_query": nl_query, "operation": operation, "dialect": active_dialect})
+
+    value_groundings_str = ""
+    grounded_tables = set()
+    if use_entity_resolution:
+        with time_block("Contextual Entity & Value Grounding (write)", parent_summary=profiler.categories if profiler else None, category="Entity Resolution"):
+            grounding_matches, grounded_tables = entity_resolver.resolve_grounded_entities(
+                nl_query=nl_query, db_conn=db_conn, schema_meta=full_schema_context
+            )
+            value_groundings_str = entity_resolver.format_grounding_hints(grounding_matches)
+
+    if use_pruning:
+        schema_meta, pruning_stats = schema_extractor.extract_minimal_schema(
+            nl_query, schema_meta, profiler=profiler,
+            protected_tables=grounded_tables if grounded_tables else None
+        )
+        trace("WRITE SCHEMA PRUNING STATS", pruning_stats)
+
+    prompt_string = prompts.generate_write_prompt(
+        schema_meta, nl_query, operation,
+        injected_rules=injected_rules, dialect=active_dialect, value_groundings=value_groundings_str
+    )
+    trace("FINAL WRITE PROMPT", prompt_string)
+    raw_output, token_stats = llm.call_llm(prompt_string, retries=3, profiler=profiler)
+    final_sql = clean_write_output(raw_output, operation)
+    trace("FINAL WRITE SQL", final_sql)
+
+    if not isinstance(token_stats, dict):
+        token_stats = {}
+    token_stats.update(operation=operation, refinement_attempts=0, healed=False,
+                       is_valid=final_sql.upper().startswith(operation), dialect=active_dialect)
+    return final_sql, token_stats
+
+
 def generate_sql(schema_context: str, user_question: str, profiler=None, db_conn=None) -> str:
     """
     Generates SQL based on the provided schema context and user question.

@@ -7,6 +7,7 @@ import PredictionCard from '../components/PredictionCard.jsx';
 import IntentClassificationCard, { INTENT_LABELS, PRESENTATION_TYPE_LABELS } from '../components/IntentClassificationCard.jsx';
 import TenantIsolationCard from '../components/TenantIsolationCard.jsx';
 import AstTraceDialog from '../components/AstTraceDialog.jsx';
+import { WriteIntentCard, WriteSimulationCard, WriteRequestTracker, OPERATION_LABELS } from '../components/WriteWorkflow.jsx';
 
 // The browser supplies the operator's pasted context to the Node demo gateway.
 // The gateway validates it before generation, verification and masked execution.
@@ -15,6 +16,15 @@ const GENERATE_SQL_URL = '/api/generate-sql';
 const CLASSIFY_INTENT_URL = '/api/classify-intent';
 const PRESENT_RESULT_URL = '/api/present-result';
 const PREDICT_RESULT_URL = '/api/predict-result';
+// Data modification workflow: intent -> permission + simulation -> confirm -> approval.
+const WRITE_INTENT_URL = '/api/write/intent';
+const WRITE_SIMULATE_URL = '/api/write/simulate';
+const WRITE_REQUESTS_URL = '/api/write/requests';
+const WRITE_DISCARD_URL = '/api/write/simulations/discard';
+const WRITE_TIMEOUT_MS = 30000;
+const WRITE_POLL_MS = 10000;
+const NO_SIMULATION = { status: 'idle', data: null, error: null };
+const NO_DECISION = { status: 'idle', error: null };
 
 const MAX_FILE_BYTES = 256 * 1024; // matches the backend's JSON body limit
 const MAX_QUESTION_CHARS = 2000;
@@ -524,9 +534,16 @@ export default function NlPipeline() {
   const [prediction, setPrediction] = useState(NO_DISPLAY); // prediction layer
   const predictionSeq = useRef(0);
   const [verifiedPolicy, setVerifiedPolicy] = useState(null);
-  const busy = genState === 'loading' || verifyState === 'loading';
+  // Data modification workflow state.
+  const [writeIntent, setWriteIntent] = useState(null); // { question, result }
+  const [simulation, setSimulation] = useState(NO_SIMULATION);
+  const [writeDecision, setWriteDecision] = useState(NO_DECISION);
+  const [writeRequest, setWriteRequest] = useState(null);
+  const [refreshingRequest, setRefreshingRequest] = useState(false);
+  const busy = genState === 'loading' || verifyState === 'loading' || simulation.status === 'loading';
 
   const clearVerification = () => {
+    setSimulation(NO_SIMULATION); setWriteDecision(NO_DECISION); setWriteRequest(null);
     setTenantRewrite(null);
     setVerifyState('idle'); setInspect(null); setVerify(null); setSqlSafety(null); setExecution(null); setVerifiedPolicy(null); setPresentation(null);
     displaySeq.current += 1; setDisplay(NO_DISPLAY);
@@ -576,6 +593,8 @@ export default function NlPipeline() {
   const classifying = currentClassification.status === 'loading';
   const classified = currentClassification.status === 'ready' && currentClassification.result?.nl_query === trimmedQuestion;
   const classificationFailed = currentClassification.status === 'error';
+  const currentWriteIntent = writeIntent?.question === trimmedQuestion && writeIntent.result?.isWrite ? writeIntent.result : null;
+  const writeMode = generated?.mode === 'WRITE';
 
   const classifyQuestion = async () => {
     const q = trimmedQuestion;
@@ -589,8 +608,24 @@ export default function NlPipeline() {
     const seq = classifySeq.current;
     const controller = new AbortController();
     classifyController.current = controller;
-    log('STEP 1', 'info', 'Generate SQL clicked. Classifying the question (question only) before SQL generation.');
     setClassification({ status: 'loading', question: q, result: null, error: null });
+
+    // Does the question change data? Writes skip presentation classification
+    // and go through permission check, simulation and approval instead.
+    log('STEP 1', 'info', 'Generate SQL clicked. Detecting whether the question reads or changes data.');
+    const intentRes = await postJson(WRITE_INTENT_URL, { question: q }, CLASSIFY_TIMEOUT_MS, controller.signal);
+    if (seq !== classifySeq.current || intentRes.cancelled) return;
+    if (intentRes.ok && intentRes.data?.isWrite) {
+      classifyController.current = null;
+      setWriteIntent({ question: q, result: intentRes.data });
+      setClassification(NO_CLASSIFICATION);
+      log('INTENT', 'success', `Data modification intent: ${OPERATION_LABELS[intentRes.data.operation]}. ${intentRes.data.reason}`, intentRes.data);
+      log('STEP 1', 'info', 'Click Continue to SQL to draft the data change. It will be permission-checked, simulated and sent for approval; it never runs directly.');
+      return;
+    }
+    setWriteIntent(intentRes.ok ? { question: q, result: intentRes.data } : null);
+    if (!intentRes.ok) log('INTENT', 'warn', `Write-intent detection failed (${describeError(intentRes, CLASSIFY_TIMEOUT_MS)}); treating the question as a read.`);
+    log('STEP 1', 'info', 'Read request. Classifying the question (question only) before SQL generation.');
     const res = await postJson(CLASSIFY_INTENT_URL, { nl_query: q }, CLASSIFY_TIMEOUT_MS, controller.signal);
     if (seq !== classifySeq.current || res.cancelled) return;
     classifyController.current = null;
@@ -634,10 +669,11 @@ export default function NlPipeline() {
   // Runs on Continue to SQL, or on Continue without classification after a
   // failed classification. The classification is never added to the request.
   const generateSql = async ({ withoutClassification = false } = {}) => {
-    if (busy || !(classified || (withoutClassification && classificationFailed))) return;
+    const writing = Boolean(currentWriteIntent);
+    if (busy || !(writing || classified || (withoutClassification && classificationFailed))) return;
     setGenerated(null); setSql(''); setGenError(null);
     clearVerification();
-    if (withoutClassification) log('INTENT', 'warn', 'Continuing to SQL generation without a classification for this question.');
+    if (withoutClassification && !writing) log('INTENT', 'warn', 'Continuing to SQL generation without a classification for this question.');
     log('STEP 1', 'info', 'Continue to SQL clicked. Validating the question and the three JSON inputs.');
 
     const q = question.trim();
@@ -686,12 +722,16 @@ export default function NlPipeline() {
     const metadata = pipeline.generation?.metadata || {};
     log('NL-TO-SQL', 'success', `SQL generated through the backend gateway in ${res.ms} ms.`, predicted);
     log('NL-TO-SQL', 'info', `Tokens: ${metadata.total_tokens ?? '?'} (prompt ${metadata.prompt_tokens ?? '?'}, completion ${metadata.completion_tokens ?? '?'}) · refinement attempts: ${metadata.refinement_attempts ?? 0} · self-healed: ${metadata.healed ? 'yes' : 'no'}.`, metadata);
+    const isWrite = pipeline.mode === 'WRITE';
     setGenerated({ sql: predicted, metadata, ms: res.ms, question: pipeline.question, userId: u.userId, context: { user: u, policy: policy.value, rules: rules.value }, injectedRules: pipeline.generation?.injectedRules,
+      mode: isWrite ? 'WRITE' : 'READ', operationIntent: pipeline.operationIntent || null,
       // Kept apart from the SQL request; used only to present the executed result.
-      classification: withoutClassification ? null : { intent: currentClassification.result.intent, presentation_types: [...currentClassification.result.presentation_types], prediction_needed: currentClassification.result.prediction_needed } });
+      classification: isWrite || withoutClassification || !currentClassification.result ? null : { intent: currentClassification.result.intent, presentation_types: [...currentClassification.result.presentation_types], prediction_needed: currentClassification.result.prediction_needed } });
     setSql(predicted);
     setGenState('pass');
-    log('STEP 2', 'info', 'Review or edit the generated SQL, then click Validate & execute. Security and policy checks will run on the SQL in the editor before execution.');
+    log('STEP 2', 'info', isWrite
+      ? 'Review or edit the data change, then click Check permission & simulate. Nothing is written until a higher role approves it.'
+      : 'Review or edit the generated SQL, then click Validate & execute. Security and policy checks will run on the SQL in the editor before execution.');
     setTimeout(() => step2Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   };
 
@@ -743,6 +783,100 @@ export default function NlPipeline() {
       + (unavailable.length ? ` Not possible for this result: ${unavailable.map((view) => view.label).join(', ')}.` : ''),
     res.data.views.map(({ type, available, reason, notes }) => ({ type, available, reason, notes })));
   };
+
+  // ---- Write steps 3-5: permission check and rolled-back simulation --------
+  const currentContext = () => {
+    const policy = parseObject('User policy', policyText);
+    const user = parseObject('Authenticated user', userText);
+    const problems = [policy.error, user.error,
+      policy.value && !Array.isArray(policy.value.allowedTables) && 'User policy must include an "allowedTables" array.',
+      user.value && (typeof user.value.userId !== 'string' || !user.value.userId.trim()) && 'Authenticated user must contain a non-empty userId.'
+    ].filter(Boolean);
+    return problems.length ? { problems } : { context: { user: user.value, policy: policy.value } };
+  };
+
+  const simulateWrite = async () => {
+    if (busy || !generated || !sql.trim()) return;
+    clearVerification();
+    const { problems, context } = currentContext();
+    if (problems) {
+      problems.forEach((message) => log('STEP 2', 'error', message));
+      setSimulation({ status: 'error', data: null, error: 'Fix the inputs listed in the activity log, then try again.' });
+      return;
+    }
+    if (sql.trim() !== generated.sql.trim()) log('SECURITY', 'warn', 'The SQL was edited by hand after generation. The edited text is what gets checked and simulated.', sql);
+    setSimulation({ status: 'loading', data: null, error: null });
+    log('PERMISSION', 'info', `Checking whether ${context.user.role || 'this role'} may run this ${OPERATION_LABELS[generated.operationIntent?.operation] || 'data change'}, then simulating it in a transaction that is always rolled back.`);
+    const res = await postJson(WRITE_SIMULATE_URL, { sql: sql.trim(), question: generated.question, generatedSql: generated.sql, ...context }, WRITE_TIMEOUT_MS);
+    if (!res.ok || !res.data?.status) {
+      const message = describeError(res, WRITE_TIMEOUT_MS);
+      setSimulation({ status: 'error', data: null, error: message });
+      log('PERMISSION', 'error', `Permission check / simulation failed: ${message}`, res.data || undefined);
+      return;
+    }
+    const data = res.data;
+    setSimulation({ status: 'ready', data, error: null, context });
+    data.checks.forEach((check) => log(check.label.startsWith('Simulation') ? 'SIMULATION' : 'PERMISSION', check.passed ? 'success' : 'error',
+      `${check.label}: ${check.passed ? 'PASS' : 'FAIL'} - ${check.message}`, check.reason ? { reason: check.reason } : undefined));
+    if (data.status === 'SIMULATED') {
+      log('SIMULATION', 'success', `${data.preview.affectedRows} row(s) affected in the simulation; nothing was written. Is this what you expected?`, data.finalSql);
+    } else {
+      log('DECISION', 'error', data.message);
+    }
+  };
+
+  // ---- Write steps 6-7: the requester's yes / no ----------------------------
+  const confirmWrite = async () => {
+    const sim = simulation.data;
+    if (!sim?.simulationId || writeDecision.status === 'loading') return;
+    setWriteDecision({ status: 'loading', error: null });
+    log('CONFIRM', 'info', 'You answered yes. Saving the request and sending it for approval.');
+    const res = await postJson(WRITE_REQUESTS_URL, { simulationId: sim.simulationId, confirmed: true, ...simulation.context }, WRITE_TIMEOUT_MS);
+    if (!res.ok || !res.data?.id) {
+      const message = describeError(res, WRITE_TIMEOUT_MS);
+      setWriteDecision({ status: 'idle', error: message });
+      log('CONFIRM', 'error', `The request could not be saved: ${message}`, res.data || undefined);
+      return;
+    }
+    setWriteDecision({ status: 'submitted', error: null });
+    setWriteRequest(res.data);
+    log('APPROVAL', 'success', `Request ${res.data.id.slice(0, 8)} saved and sent to ${res.data.approverRole} for approval. Status: pending.`, { id: res.data.id, approverRole: res.data.approverRole });
+  };
+
+  const declineWrite = async () => {
+    const sim = simulation.data;
+    if (!sim?.simulationId || writeDecision.status === 'loading') return;
+    setWriteDecision({ status: 'loading', error: null });
+    await postJson(WRITE_DISCARD_URL, { simulationId: sim.simulationId, ...simulation.context }, WRITE_TIMEOUT_MS);
+    setWriteDecision({ status: 'declined', error: null });
+    log('CONFIRM', 'warn', 'You answered no. The simulation was discarded and nothing was saved.');
+  };
+
+  // ---- Write step 10: follow the request's status ----------------------------
+  const refreshWriteRequest = async ({ quiet = false } = {}) => {
+    if (!writeRequest || !simulation.context) return;
+    if (!quiet) setRefreshingRequest(true);
+    const res = await postJson(`${WRITE_REQUESTS_URL}/${encodeURIComponent(writeRequest.id)}`, { user: simulation.context.user }, WRITE_TIMEOUT_MS);
+    if (!quiet) setRefreshingRequest(false);
+    if (!res.ok || !res.data?.id) {
+      if (!quiet) log('APPROVAL', 'error', `Could not refresh the request: ${describeError(res, WRITE_TIMEOUT_MS)}`);
+      return;
+    }
+    if (res.data.requesterStatus !== writeRequest.requesterStatus) {
+      const level = res.data.requesterStatus === 'done' ? 'success' : res.data.requesterStatus === 'pending' ? 'info' : 'error';
+      log('APPROVAL', level, `Request ${res.data.id.slice(0, 8)} is now ${res.data.requesterStatus}${res.data.reviewerId ? ` (reviewed by ${res.data.reviewerId})` : ''}.`,
+        res.data.execution || (res.data.reviewComment ? { comment: res.data.reviewComment } : undefined));
+    }
+    setWriteRequest(res.data);
+  };
+  const refreshRef = useRef(refreshWriteRequest);
+  refreshRef.current = refreshWriteRequest;
+  const pendingRequestId = writeRequest?.requesterStatus === 'pending' ? writeRequest.id : null;
+  useEffect(() => {
+    if (!pendingRequestId) return undefined;
+    const timer = setInterval(() => refreshRef.current({ quiet: true }), WRITE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [pendingRequestId]);
 
   // ---- Step 2: revalidate, execute read-only, classify and mask ------------
   const verifySql = async () => {
@@ -820,8 +954,21 @@ export default function NlPipeline() {
   };
 
   const inspectState = !inspect ? (verifyState === 'loading' ? 'loading' : 'idle') : inspect.error ? 'fail' : 'pass';
-  const intentStepState = { loading: 'active', ready: 'pass', error: 'fail' }[currentClassification.status] || 'idle';
-  const steps = [
+  const intentStepState = currentWriteIntent ? 'pass' : { loading: 'active', ready: 'pass', error: 'fail' }[currentClassification.status] || 'idle';
+  const simData = simulation.data;
+  const permissionPassed = simData?.checks?.filter((c) => !c.label.startsWith('Simulation')).every((c) => c.passed);
+  const requestStatus = writeRequest?.requesterStatus;
+  const writeSteps = [
+    { label: 'Inputs', state: genState === 'idle' ? 'active' : genState === 'invalid' ? 'fail' : 'pass' },
+    { label: 'Intent', state: intentStepState },
+    { label: 'NL → SQL', state: genState === 'loading' ? 'active' : genState === 'pass' ? 'pass' : genState === 'fail' ? 'fail' : 'idle' },
+    { label: 'Permission', state: simulation.status === 'loading' ? 'active' : simulation.status === 'error' ? 'fail' : simData ? (permissionPassed ? 'pass' : 'fail') : 'idle' },
+    { label: 'Simulate', state: !simData || !permissionPassed ? 'idle' : simData.status === 'SIMULATED' ? 'pass' : 'fail' },
+    { label: 'Confirm', state: writeDecision.status === 'submitted' ? 'pass' : writeDecision.status === 'declined' ? 'fail' : simData?.status === 'SIMULATED' ? 'active' : 'idle' },
+    { label: 'Approval', state: !requestStatus ? 'idle' : requestStatus === 'pending' ? 'active' : requestStatus === 'done' ? 'pass' : 'fail' },
+    { label: 'Executed', state: requestStatus === 'done' ? 'pass' : requestStatus && requestStatus !== 'pending' ? 'fail' : 'idle' }
+  ];
+  const steps = writeMode || currentWriteIntent ? writeSteps : [
     { label: 'Inputs', state: genState === 'idle' ? 'active' : genState === 'invalid' ? 'fail' : 'pass' },
     { label: 'Intent', state: intentStepState },
     { label: 'NL → SQL', state: genState === 'loading' ? 'active' : genState === 'pass' ? 'pass' : genState === 'fail' ? 'fail' : 'idle' },
@@ -843,6 +990,7 @@ export default function NlPipeline() {
         </div>
         <Stepper steps={steps} />
         <div className="topbar-actions">
+          <a className="reset-button pl-link" href="#/requests">Requests &amp; approvals</a>
           <a className="reset-button pl-link" href="#/">SQL verification console</a>
           <button className="reset-button" type="button" onClick={resetAll} disabled={busy}><Icon name="refresh" size={16} /> Reset</button>
         </div>
@@ -865,7 +1013,7 @@ export default function NlPipeline() {
                 onChange={(event) => changeQuestion(event.target.value)} placeholder="e.g. Show employees who joined this year" />
               <div className="pl-counter">{question.length} / {MAX_QUESTION_CHARS}</div>
               <div className="vp-examples" aria-label="Example questions">
-                {['How many employees are in my department?', 'Give me the gender distribution in my company', 'List employee names and work emails in my department', 'Chart monthly new hires in my department and forecast the next 3 months'].map((example) =>
+                {['How many employees are in my department?', 'Give me the gender distribution in my company', 'List employee names and work emails in my department', 'Chart monthly new hires in my department and forecast the next 3 months', 'Update the last name of employee 100003 to Perera'].map((example) =>
                   <button key={example} type="button" className="pl-ghost" disabled={busy} onClick={() => changeQuestion(example)}>{example}</button>)}
               </div>
 
@@ -878,22 +1026,31 @@ export default function NlPipeline() {
                   text={rulesText} onText={(value) => { setRulesText(value); invalidateDraft(); }} onFormat={setRulesText} fileName={files.rules} onFileName={setFile('rules')} log={log} disabled={busy} optional />
               </div>
 
-              <IntentClassificationCard status={currentClassification.status} result={currentClassification.result}
-                error={currentClassification.error} onRetry={classifyQuestion} disabled={busy} />
+              {currentWriteIntent
+                ? <WriteIntentCard intent={currentWriteIntent} />
+                : <IntentClassificationCard status={currentClassification.status} result={currentClassification.result}
+                  error={currentClassification.error} onRetry={classifyQuestion} disabled={busy} />}
 
               {genError && <div className="pl-banner fail"><Icon name="close" size={16} /> {genError}</div>}
               <div className="pl-actions">
-                <span className="pl-muted">{classified
-                  ? 'Review the classification, then continue to generate a SQL draft for step 2.'
-                  : classificationFailed
-                    ? 'Classification failed. Retry it, or continue without it.'
-                    : 'Generate SQL classifies the question first. No SQL is generated until you continue.'}</span>
+                <span className="pl-muted">{currentWriteIntent
+                  ? 'Continue to draft the data change for step 2. It is checked, simulated and approved before anything is written.'
+                  : classified
+                    ? 'Review the classification, then continue to generate a SQL draft for step 2.'
+                    : classificationFailed
+                      ? 'Classification failed. Retry it, or continue without it.'
+                      : 'Generate SQL classifies the question first. No SQL is generated until you continue.'}</span>
                 <div className="pl-action-buttons">
-                  <button className={classified || classificationFailed ? 'pl-ghost' : 'verify-button'} type="button" onClick={classifyQuestion}
+                  <button className={classified || classificationFailed || currentWriteIntent ? 'pl-ghost' : 'verify-button'} type="button" onClick={classifyQuestion}
                     disabled={busy || classifying || !trimmedQuestion}>
                     <Icon name="bolt" size={17} /> {classifying ? 'Classifying…' : 'Generate SQL'}
                   </button>
-                  {classified && (
+                  {currentWriteIntent && (
+                    <button className="verify-button" type="button" onClick={() => generateSql()} disabled={busy}>
+                      <Icon name="code" size={17} /> {genState === 'loading' ? 'Generating SQL…' : 'Continue to SQL'}
+                    </button>
+                  )}
+                  {classified && !currentWriteIntent && (
                     <button className="verify-button" type="button" onClick={() => generateSql()} disabled={busy}>
                       <Icon name="code" size={17} /> {genState === 'loading' ? 'Generating SQL…' : 'Continue to SQL'}
                     </button>
@@ -911,8 +1068,10 @@ export default function NlPipeline() {
             <section ref={step2Ref} className={`input-card pl-step-card ${generated ? '' : 'pl-locked'}`}>
               <div className="pl-step-title">
                 <span className="pl-step-badge">Step 2</span>
-                <h2>Review &amp; edit SQL</h2>
-                <StatusPill state={verifyState === 'idle' ? 'idle' : verifyState} />
+                <h2>{writeMode ? `Review data change (${OPERATION_LABELS[generated.operationIntent?.operation] || 'write'})` : 'Review & edit SQL'}</h2>
+                <StatusPill state={writeMode
+                  ? ({ loading: 'loading', error: 'error' }[simulation.status] || (simData ? (simData.status === 'SIMULATED' ? 'pass' : 'fail') : 'idle'))
+                  : verifyState === 'idle' ? 'idle' : verifyState} />
               </div>
 
               {!generated ? (
@@ -927,8 +1086,10 @@ export default function NlPipeline() {
                     {generated.metadata.healed && <span className="ok">Self-healed</span>}
                   </div>
                   {generated.injectedRules && <details><summary>NL-to-SQL rules sent</summary><pre>{typeof generated.injectedRules === 'string' ? generated.injectedRules : pretty(generated.injectedRules)}</pre></details>}
-                  <p className="pl-muted">For testing, change User policy or Authenticated user above, then click Validate &amp; execute again. The SQL stays in the editor; each run uses the current JSON and replaces the previous results.</p>
-                  <label className="pl-label" htmlFor="pl-sql">SQL to validate and execute</label>
+                  <p className="pl-muted">{writeMode
+                    ? 'This statement is never run directly. The gateway checks your role permission, adds tenant and row scope, simulates it in a rolled-back transaction and shows you the affected rows before anything is sent for approval.'
+                    : 'For testing, change User policy or Authenticated user above, then click Validate & execute again. The SQL stays in the editor; each run uses the current JSON and replaces the previous results.'}</p>
+                  <label className="pl-label" htmlFor="pl-sql">{writeMode ? 'Data change SQL to check and simulate' : 'SQL to validate and execute'}</label>
                   <textarea id="pl-sql" ref={sqlBox} rows={1} className="code-input sql-input pl-sql-autosize" value={sql} spellCheck="false" aria-label="Generated SQL" disabled={busy}
                     onChange={(event) => { setSql(event.target.value); clearVerification(); }} />
                   {sql.trim() !== generated.sql.trim() && (
@@ -936,13 +1097,28 @@ export default function NlPipeline() {
                   )}
                 </>
               )}
-              <div className="pl-actions">
-                <span className="pl-muted">Validate SQL, repair supported tenant restrictions, verify the final query and return masked results.</span>
-                <button className="verify-button" type="button" onClick={verifySql} disabled={busy || !generated || !sql.trim()}>
-                  <Icon name="shield" size={17} /> {verifyState === 'loading' ? 'Validating & executing…' : 'Validate & execute'}
-                </button>
-              </div>
-              {generated && (
+              {writeMode ? (
+                <>
+                  <div className="pl-actions">
+                    <span className="pl-muted">Check role permission and scope, then simulate the change. Nothing is written.</span>
+                    <button className="verify-button" type="button" onClick={simulateWrite} disabled={busy || !sql.trim() || writeDecision.status === 'loading'}>
+                      <Icon name="shield" size={17} /> {simulation.status === 'loading' ? 'Checking & simulating…' : 'Check permission & simulate'}
+                    </button>
+                  </div>
+                  <div className="pl-results wr-results">
+                    <WriteSimulationCard simulation={simulation} decision={writeDecision} onConfirm={confirmWrite} onDecline={declineWrite} />
+                    <WriteRequestTracker request={writeRequest} onRefresh={() => refreshWriteRequest()} refreshing={refreshingRequest} />
+                  </div>
+                </>
+              ) : (
+                <div className="pl-actions">
+                  <span className="pl-muted">Validate SQL, repair supported tenant restrictions, verify the final query and return masked results.</span>
+                  <button className="verify-button" type="button" onClick={verifySql} disabled={busy || !generated || !sql.trim()}>
+                    <Icon name="shield" size={17} /> {verifyState === 'loading' ? 'Validating & executing…' : 'Validate & execute'}
+                  </button>
+                </div>
+              )}
+              {generated && !writeMode && (
                 <>
                   {!inspect && !verify && verifyState !== 'loading' && <TenantIsolationCard result={tenantRewrite} />}
                   {(inspect || verify || verifyState === 'loading') && (

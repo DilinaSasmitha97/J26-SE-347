@@ -201,6 +201,71 @@ def translate_query(req: TranslateRequest):
                 pass
         end_trace(trace_token)
 
+class TranslateWriteRequest(BaseModel):
+    user_query: str = Field(..., description="Natural language data change request", example="Set the employment status of employee 100003 to RESIGNED")
+    operation: str = Field(..., description="UPDATE, DELETE or INSERT, as detected by the security gateway", example="UPDATE")
+    db_id: Optional[str] = Field("default", description="Database identifier")
+    injected_rules: Optional[Union[str, dict[str, Any]]] = Field(None, description="User-supplied NL-to-SQL rules as a JSON object or plain text")
+    use_pruning: Optional[bool] = Field(True, description="Whether to apply Task 1 schema pruning")
+
+
+@app.post("/api/v1/translate-write", response_model=TranslateResponse, summary="Translate a data change request to UPDATE/DELETE/INSERT")
+def translate_write_query(req: TranslateWriteRequest):
+    """
+    Generates (never executes) one data modification statement. The backend
+    gateway checks role permissions, scopes the statement to the tenant,
+    simulates it in a rolled-back transaction and requires approval by a higher
+    role before it is committed.
+    """
+    start_time = time.time()
+    conn = None
+    trace_token = begin_trace("/api/v1/translate-write", req.model_dump(exclude_unset=True))
+    try:
+        operation = (req.operation or "").upper().strip()
+        if operation not in main.WRITE_OPERATIONS:
+            raise HTTPException(status_code=400, detail={
+                "status": "ERROR", "error_code": "UNSUPPORTED_OPERATION",
+                "detail": f"operation must be one of {', '.join(main.WRITE_OPERATIONS)}"
+            })
+        rules_text = req.injected_rules if isinstance(req.injected_rules, str) else (
+            json.dumps(req.injected_rules, indent=2, ensure_ascii=False) if req.injected_rules is not None else None
+        )
+        schema_meta = database.get_cached_or_live_schema(db_id=req.db_id)
+        try:
+            conn = database.get_db_connection(db_id=req.db_id)
+        except Exception as connection_error:
+            conn = None
+            trace("COMPILER CONNECTION UNAVAILABLE", str(connection_error))
+
+        sql, token_stats = main.translate_write(
+            nl_query=req.user_query,
+            schema_meta=schema_meta,
+            operation=operation,
+            injected_rules=rules_text,
+            use_pruning=req.use_pruning,
+            db_conn=conn,
+            full_schema_meta=schema_meta
+        )
+        token_stats["execution_time_ms"] = round((time.time() - start_time) * 1000, 2)
+        response = TranslateResponse(status="SUCCESS", predicted_sql=sql, metadata=token_stats)
+        trace("HTTP RESPONSE OUTPUT", response.model_dump())
+        return response
+    except HTTPException:
+        raise
+    except Exception as e:
+        trace("HTTP ERROR OUTPUT", {"status": "ERROR", "error_code": "TRANSLATION_FAILED", "detail": str(e)})
+        raise HTTPException(status_code=500, detail={
+            "status": "ERROR", "error_code": "TRANSLATION_FAILED", "detail": str(e)
+        })
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+        end_trace(trace_token)
+
+
 @app.post("/api/v1/ask", response_model=AskResponse, summary="Legacy translation-only endpoint; execution requires the security gateway")
 def ask_database(req: AskRequest):
     """

@@ -10,9 +10,16 @@ const {
   SecureQueryError,
   validateWithSecurityLayer,
   translateQuestion,
+  translateWriteQuestion,
   executeAndMask,
-  getSecurityRuntimeHealth
+  getSecurityRuntimeHealth,
+  getPool
 } = require('./services/secureQueryService');
+const { detectWriteIntent } = require('./services/writeIntent');
+const { createWriteWorkflow } = require('./services/writeWorkflow');
+const { createMysqlWriteEngine, WriteExecutionError } = require('./services/writeSimulator');
+const { createSystemStore } = require('./services/systemStore');
+const { registerWriteRoutes } = require('./routes/writeRoutes');
 const presentationService = require('./services/presentationService');
 const intentClassificationService = require('./services/intentClassificationService');
 const { createResultStore } = require('./services/resultStore');
@@ -161,6 +168,11 @@ async function verifySql({ policy, user, sql, dialect = 'mysql', repairTenant = 
   };
 }
 
+async function unavailableWriteEngine() {
+  throw new WriteExecutionError('WRITE_ENGINE_UNAVAILABLE',
+    'Data modification needs the MySQL (InnoDB) database so it can be simulated in a rolled-back transaction. DB_TYPE=sqlite is read-only.', 503);
+}
+
 function createApp(dependencies = {}) {
   const app = express();
   const presenter = dependencies.presentationService || presentationService;
@@ -168,8 +180,22 @@ function createApp(dependencies = {}) {
   const runMaskedQuery = dependencies.executeAndMask || executeAndMask;
   const verifyQuery = dependencies.verifySql || verifySql;
   const resultStore = dependencies.resultStore || createResultStore();
+  const translateWrite = dependencies.translateWriteQuestion || translateWriteQuestion;
+  const translateRead = dependencies.translateQuestion || translateQuestion;
+  // Created on first use so importing the app never opens the system DB.
+  let writeWorkflow = dependencies.writeWorkflow || null;
+  const getWorkflow = () => {
+    if (!writeWorkflow) {
+      const engine = process.env.DB_TYPE === 'sqlite'
+        ? { name: 'unavailable', simulate: unavailableWriteEngine, execute: unavailableWriteEngine }
+        : createMysqlWriteEngine({ getPool });
+      writeWorkflow = createWriteWorkflow({ store: createSystemStore(), engine });
+    }
+    return writeWorkflow;
+  };
   app.use(cors());
   app.use(express.json({ limit: '256kb' }));
+  registerWriteRoutes(app, { getWorkflow, validateContextRequest });
 
   app.get('/api/health', (req, res) => {
     res.json({ status: 'ok', service: 'policy-verification-backend' });
@@ -335,11 +361,18 @@ function createApp(dependencies = {}) {
     }
 
     try {
-      // Intent was classified in its own step (/api/classify-intent); generation
-      // neither repeats it nor returns a result that could replace it.
-      const generation = await translateQuestion(question, rules);
+      // Presentation intent was classified in its own step (/api/classify-intent).
+      // Whether the question changes data is decided here, deterministically:
+      // data changes get an UPDATE/DELETE/INSERT draft that can only be run
+      // through the simulate -> confirm -> approve workflow (/api/write/*).
+      const operationIntent = detectWriteIntent(question);
+      const generation = operationIntent.isWrite
+        ? await translateWrite(question, operationIntent.operation, rules)
+        : await translateRead(question, rules);
       return res.json({
         status: 'GENERATED',
+        mode: operationIntent.isWrite ? 'WRITE' : 'READ',
+        operationIntent,
         question,
         user,
         effectivePolicy,

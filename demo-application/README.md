@@ -214,6 +214,10 @@ require MySQL.
 - `POST /api/simulate`: `{ user, policy, resultId, scenarioText }`, using an authorized
   result held by the gateway, without another SQL execution.
 - `POST /api/verify-sql`: compatibility validation endpoint.
+- `POST /api/write/*`: data modification workflow (UPDATE / DELETE / INSERT):
+  permission check, rolled-back simulation, requester confirmation, approval by
+  a higher role, execution and notifications. See
+  [`docs/write-workflow/README.md`](docs/write-workflow/README.md).
 
 The secure response never includes unmasked database rows.
 

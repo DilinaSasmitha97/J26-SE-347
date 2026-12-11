@@ -4,12 +4,12 @@
   "description": "Secure Multi-Tenant Natural Language Interface for Database Querying - Policy Model Prototype",
   "main": "src/index.js",
   "scripts": {
-    "start": "node --env-file-if-exists=../.env src/index.js",
-    "dev": "node --env-file-if-exists=../.env --watch src/index.js",
-    "backend": "node --env-file-if-exists=../.env src/index.js",
+    "start": "node --experimental-sqlite --disable-warning=ExperimentalWarning --env-file-if-exists=../.env src/index.js",
+    "dev": "node --experimental-sqlite --disable-warning=ExperimentalWarning --env-file-if-exists=../.env --watch src/index.js",
+    "backend": "node --experimental-sqlite --disable-warning=ExperimentalWarning --env-file-if-exists=../.env src/index.js",
     "frontend": "npm run dev --prefix frontend",
     "frontend:build": "npm run build --prefix frontend",
-    "test": "node --test"
+    "test": "node --experimental-sqlite --disable-warning=ExperimentalWarning --test"
   },
   "keywords": [
     "security",

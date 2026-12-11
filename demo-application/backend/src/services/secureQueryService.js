@@ -126,6 +126,45 @@ async function translateQuestion(question, rules = null) {
   };
 }
 
+function writeServiceUrl() {
+  if (process.env.NL_WRITE_SERVICE_URL) return process.env.NL_WRITE_SERVICE_URL;
+  const base = process.env.NL_SERVICE_URL || DEFAULT_NL_SERVICE_URL;
+  return base.replace(/\/translate\/?$/, '/translate-write');
+}
+
+/**
+ * Generates (never executes) one UPDATE / DELETE / INSERT for a data change
+ * request. The statement then goes through the write permission checks,
+ * simulation and approval workflow in writeWorkflow.js.
+ */
+async function translateWriteQuestion(question, operation, rules = null) {
+  let response;
+  try {
+    response = await fetch(writeServiceUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_query: question, operation, injected_rules: rules }),
+      signal: AbortSignal.timeout(Number(process.env.NL_SERVICE_TIMEOUT_MS || 120000))
+    });
+  } catch (error) {
+    throw new SecureQueryError('NL_SERVICE_UNAVAILABLE', `The NL-to-SQL service is unavailable: ${error.message}`, 502);
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (response.status === 404) {
+    throw new SecureQueryError('NL_WRITE_ENDPOINT_MISSING',
+      'The NL-to-SQL service has no /api/v1/translate-write endpoint. Restart it with the updated code.', 502);
+  }
+  if (!response.ok || payload.status !== 'SUCCESS' || !payload.predicted_sql) {
+    throw new SecureQueryError(
+      'SQL_GENERATION_FAILED',
+      payload.detail?.detail || payload.message || 'The NL-to-SQL service did not return SQL.',
+      response.status >= 400 && response.status < 500 ? 400 : 502,
+      payload
+    );
+  }
+  return { sql: payload.predicted_sql, metadata: payload.metadata || {}, injectedRules: rules, operation };
+}
+
 function getPool() {
   if (!sharedPool) {
     sharedPool = mysql.createPool({
@@ -296,6 +335,13 @@ module.exports = {
   validateWithSecurityLayer,
   policyToInjectedRules,
   translateQuestion,
+  translateWriteQuestion,
   executeAndMask,
-  getSecurityRuntimeHealth
+  getSecurityRuntimeHealth,
+  getPool,
+  databaseName,
+  createFpe,
+  schemaAllowlists,
+  piiSchemas,
+  maskingPolicy
 };

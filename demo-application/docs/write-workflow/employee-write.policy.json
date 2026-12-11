@@ -1,0 +1,19 @@
+{
+  "policyId": "hrms-employee-write-demo",
+  "version": "1.0",
+  "role": "EMPLOYEE",
+  "allowedOperations": ["SELECT", "UPDATE", "INSERT", "DELETE"],
+  "allowedTables": ["employees", "departments", "leave_requests"],
+  "writableTables": ["employees", "leave_requests"],
+  "deniedColumns": [
+    "employees.national_id_number",
+    "employees.date_of_birth",
+    "employees.termination_reason",
+    "employees.is_rehire_eligible"
+  ],
+  "rowRules": [
+    { "table": "employees", "field": "tenant_id", "operator": "=", "valueFrom": "tenantId" },
+    { "table": "departments", "field": "tenant_id", "operator": "=", "valueFrom": "tenantId" },
+    { "table": "leave_requests", "field": "tenant_id", "operator": "=", "valueFrom": "tenantId" }
+  ]
+}
