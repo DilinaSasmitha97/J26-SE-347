@@ -10,6 +10,7 @@ const {
   SecureQueryError,
   validateWithSecurityLayer,
   translateQuestion,
+  verifyEntity,
   translateWriteQuestion,
   executeAndMask,
   getSecurityRuntimeHealth,
@@ -188,10 +189,21 @@ function createApp(dependencies = {}) {
   const resultStore = dependencies.resultStore || createResultStore();
   const translateWrite = dependencies.translateWriteQuestion || translateWriteQuestion;
   const translateRead = dependencies.translateQuestion || translateQuestion;
-  async function readDraft(question, body, { effectivePolicy, user, rules }) {
-    const lookup = await resolveLookup({ question, selectedId: body.selectedRecordId,
-      policy: effectivePolicy, user, verify: verifyQuery, execute: runMaskedQuery });
-    return lookup || translateRead(question, rules, body.businessContext);
+  const checkEntity = dependencies.verifyEntity || verifyEntity;
+  const identify = (question, body, { effectivePolicy, user }) => resolveLookup({
+    question, selectedId: body.selectedRecordId, policy: effectivePolicy, user,
+    verify: verifyQuery, execute: runMaskedQuery
+  });
+  async function readDraft(question, body, context) {
+    const lookup = await identify(question, body, context);
+    if (lookup?.status === 'NEEDS_SELECTION') return lookup;
+    const draft = await translateRead(question, context.rules, body.businessContext, lookup?.entity);
+    if (!lookup) return draft;
+    const confirmed = draft.metadata?.generation_context?.resolved_entity;
+    if (!confirmed || ['table', 'key', 'id'].some(key => confirmed[key] !== lookup.entity[key])) {
+      throw new SecureQueryError('ENTITY_NOT_CONFIRMED', 'SQL service did not confirm the selected record. Check the service version.', 502);
+    }
+    return { ...draft, metadata: { ...draft.metadata, resolvedRecord: lookup.record } };
   }
   // Created on first use so importing the app never opens the system DB.
   let writeWorkflow = dependencies.writeWorkflow || null;
@@ -465,6 +477,15 @@ function createApp(dependencies = {}) {
           || !decision.execution.parameters.length)) {
         const stage = stopped('BLOCKED', 'ISOLATION_NOT_VERIFIED', 'A complete tenant verification artifact is required before execution.', sql);
         decision = { ...decision, passed: false, decision: 'FAIL', message: stage.message, tenantRewrite: stage };
+      }
+      if (decision.passed && question) {
+        // Re-resolve supplied drafts against the current policy before checking the
+        // final SQL, which can differ after edits and tenant rewriting.
+        const lookup = suppliedSql ? await identify(question, req.body, context.value) : null;
+        const entity = lookup?.entity || generation?.metadata?.generation_context?.resolved_entity;
+        if (lookup?.status === 'NEEDS_SELECTION' || (entity && !await checkEntity(decision.finalSql, entity))) {
+          throw new SecureQueryError('ENTITY_MISMATCH', 'Final SQL does not confirm the selected record. Generate a new draft.', 409);
+        }
       }
       const baseResponse = {
         status: decision.passed ? 'APPROVED' : 'BLOCKED',

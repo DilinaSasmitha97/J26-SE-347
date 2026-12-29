@@ -39,6 +39,15 @@ Smoke test: `python test_fastapi_endpoints.py`.
 ### SQL generation context
 
 In the sample pipeline, paste or upload a JSON object in D — Business context, for example
-{"glossary":{"OT":"Order total"},"currency":"LKR"}. Generate SQL and continue to see the submitted context beside the draft. Clear D before switching users. The form reuses its contents until changed or reset. Avoid secrets because generation requests and prompts appear in logs and go to the model.
+{"glossary":{"OT":"Order total"},"currency":"LKR"}. Generate SQL and continue to see the selected prompt context beside the draft. Clear D before switching users. The form reuses its contents until changed or reset. Avoid secrets because generation requests and prompts appear in logs and go to the model.
 
-The gateway accepts optional businessContext and forwards it as business_context to the SQL service. Read, correction and write prompts include this data separately from authorization rules, plus the server date and UTC offset. No tenant lookup or stored glossary is used.
+The gateway forwards optional businessContext as business_context. The model receives
+matched definition keys and a server date only for relative periods or definitions that
+need one. Key matching uses whole words, simple plural variants and limited calendar
+and currency aliases. Supply separate keys for distinct meanings. Unmatched definitions
+are omitted. Mandatory rules are preserved. The full input can still appear in logs.
+
+For selected records the gateway sends resolved_entity with table, key and id.
+SQLGlot checks the confirmed ID before compilation and during correction. The
+gateway calls POST /api/v1/verify-entity on the final verified SQL before execution.
+These checks do not replace authorization or tenant isolation.

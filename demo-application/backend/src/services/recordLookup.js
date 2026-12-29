@@ -1,17 +1,18 @@
 const { SecureQueryError, schemaAllowlists, databaseName } = require('./secureQueryService');
 const { directoryRows } = require('./directorySearch');
 
-// Only fixed projections and numeric keys from verified rows enter SQL.
+// Field names recognize lookup requests. Only the record key constrains generation.
 const employees = {
   table: 'employees', key: 'employee_id', name: 'full_name',
   details: { department_id: 'Department', position_id: 'Position' },
   fields: {
-    'contact number': 'WORK_PHONE', 'phone number': 'WORK_PHONE', phone: 'WORK_PHONE', 'work phone': 'WORK_PHONE',
-    'work phone number': 'WORK_PHONE', 'mobile number': 'PERSONAL_MOBILE', mobile: 'PERSONAL_MOBILE',
-    'home phone': 'HOME_PHONE', email: 'work_email', 'email address': 'work_email',
+    'contact number': null, 'phone number': null, phone: null, 'work phone': null,
+    'work phone number': null, 'mobile number': null, mobile: null,
+    'home phone': null, email: 'work_email', 'email address': 'work_email',
     'work email': 'work_email', 'hire date': 'hire_date', 'joining date': 'hire_date',
     'employment status': 'employment_status', department: 'department_id', 'employee number': 'employee_number',
-    'job title': 'position_id'
+    'job title': 'position_id', 'office number': null, 'personal mobile': null,
+    'overtime': null, 'ot': null, 'salary': null, 'fresher': null, 'high earner': null
   }
 };
 const projects = {
@@ -68,6 +69,7 @@ function parseLookup(question, schema = schemaAllowlists[databaseName()]) {
     .replace(/^(?:please )?(?:(?:give|show|tell|get|find)(?: me)?|what is|what['’]s|look up) (?:the )?/i, '');
   text = text.replace(/^when did (.+) (?:join|start)$/i, 'hire date of $1')
     .replace(/^which department (?:does (.+) work|is (.+)) in$/i, (_, a, b) => 'department of ' + (a || b));
+  text = text.replace(/^is (.+) (?:a|an) (fresher|high earner)$/i, "$1's $2");
   const possessive = text.match(/^(.+?)['’]s (.+)$/i);
   const reversed = text.match(/^(.+?) (?:of|for) (.+)$/i);
   const bare = text.match(/^(.+?) (work phone(?: number)?|phone(?: number)?|mobile(?: number)?|contact number|work email|email(?: address)?|hire date|job title)$/i);
@@ -75,7 +77,8 @@ function parseLookup(question, schema = schemaAllowlists[databaseName()]) {
   const pair = possessive || reversed || bare;
   if (!pair) return null;
   let name = pair[pair === reversed ? 2 : 1].replace(/^(?:the )?(?:mr|mrs|ms|miss|dr|prof)\.? /i, '').trim();
-  const field = pair[pair === reversed ? 1 : 2].toLowerCase();
+  const field = pair[pair === reversed ? 1 : 2].toLowerCase()
+    .replace(/^(ot|overtime|salary)(?: payments?)? (?:for )?(?:the )?(?:last|this|past|previous) (?:\d+ )?(?:days?|months?|years?|weeks?)$/, '$1');
   const kind = name.split(' ')[0].toLowerCase();
   const directory = Object.hasOwn(directories, kind) ? directories[kind] : catalogSpec(kind, schema);
   if (!directory && /^(customer|supplier|product) /i.test(name)) return null;
@@ -138,19 +141,6 @@ function score(name, label) {
   }));
 }
 
-function draft({ spec, column }, id) {
-  const identity = 'e.full_name, e.employee_id, e.department_id';
-  if (spec === employees && ['WORK_PHONE', 'PERSONAL_MOBILE', 'HOME_PHONE'].includes(column)) {
-    return 'SELECT ' + identity + ', c.contact_type, c.contact_value FROM employees e ' +
-      'JOIN employee_contacts c ON c.employee_id = e.employee_id AND c.tenant_id = e.tenant_id ' +
-      "WHERE e.employee_id = " + id + " AND c.contact_type = '" + column + "'";
-  }
-  if (spec === employees && column === 'position_id') return 'SELECT ' + identity + ', p.position_title FROM employees e ' +
-    'JOIN job_positions p ON p.position_id = e.position_id AND p.tenant_id = e.tenant_id WHERE e.employee_id = ' + id;
-  const fields = new Set([spec.name, spec.key, ...Object.keys(spec.details), column]);
-  return 'SELECT ' + [...fields].join(', ') + ' FROM ' + spec.table + ' WHERE ' + spec.key + ' = ' + id;
-}
-
 async function resolveLookup({ question, selectedId, policy, user, verify, execute }) {
   const lookup = parseLookup(question);
   const fail = (message, status = 400) => { throw new SecureQueryError('LOOKUP_FAILED', message, status); };
@@ -185,7 +175,7 @@ async function resolveLookup({ question, selectedId, policy, user, verify, execu
         : exact.length ? 'Which record did you mean?' : 'No exact match. Confirm a similar name before continuing.',
       choices: choices.length > 12 ? [] : choices };
   }
-  return { sql: draft(lookup, selected.id), metadata: { resolvedRecord: selected, lookupField: field } };
+  return { entity: { table: spec.table, key: spec.key, id: selected.id }, record: selected };
 }
 
 module.exports = { resolveLookup, parseLookup, score };

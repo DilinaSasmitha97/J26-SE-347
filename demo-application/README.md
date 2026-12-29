@@ -189,7 +189,9 @@ require MySQL.
 With a populated enterprise_hrms_alpha database, use the pipeline and try
 “Give me Mr Kasun's phone number”, “When did Kasun join?”, “Email of Kausn”
 or “Status of project Atlas”. Use a real name from the test database.
-Generic phone means work phone. Ask for mobile or home phone explicitly.
+The model interprets generic phone requests from the schema. To define a company
+preference, put {"terminology":{"phone number":"Personal mobile number"}} in D.
+Without D the engine still drafts SQL. The directory never chooses a contact type.
 Additional employee fields include job title, department, employment status and employee number.
 Project fields include code, start date, actual end date and status.
 
@@ -198,11 +200,17 @@ It checks a directory query through the normal policy, tenant and masking path.
 A single exact full name or name component gives a draft. Multiple exact matches
 or approximate matches return NEEDS_SELECTION with authorized labels and IDs.
 Send selectedRecordId with the same generation request. The server repeats the
-lookup before preparing a fixed SQL draft for that ID. No phone numbers are
-requested during matching. The editor still requires Validate & execute.
+lookup before sending the original question, confirmed table/key/ID and rules to
+the NL service. No directory labels, rankings or alternatives are added to its prompt.
+The results of the lookup stay visible separately in the editor. Select Validate & execute
+to run the draft through the normal gateway. The gateway rechecks the selection and
+the final SQL after tenant rewriting. Unsupported lookup patterns follow the normal
+translation pipeline. This is a single-record workflow.
 
-These fixed drafts bypass model prompts including sections C and D. The policy
-and user in A and B still apply. Unrecognized questions follow the normal pipeline.
+Update the NL service requirements and restart both the NL service and gateway
+together. The SQLGlot check requires a mandatory top-level equality on the selected
+key in WHERE. Queries that cannot be verified, including unions, CTEs and nested
+queries, are rejected for confirmed records. This checks identity, not answer accuracy.
 Only visible names can match, so masking may prevent matches. For department,
 team and company location lookups try “Code of department Finance”, “Department of
 team Falcon” or “City of location Colombo”. Conventional tenant-owned customer,

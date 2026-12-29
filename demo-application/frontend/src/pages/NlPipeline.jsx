@@ -978,6 +978,7 @@ export default function NlPipeline() {
     const response = await postJson(SECURE_QUERY_URL, {
       sql: sql.trim(),
       question: generated.question,
+      selectedRecordId: generated.metadata.resolvedRecord?.id,
       ...context,
       execute: true,
       ...(forForecast ? { purpose: 'prediction' } : {})
@@ -1095,7 +1096,7 @@ export default function NlPipeline() {
               <label className="pl-label" htmlFor="pl-question">Natural language question</label>
               <textarea id="pl-question" className="pl-question" value={question} maxLength={MAX_QUESTION_CHARS} disabled={busy}
                 onChange={(event) => changeQuestion(event.target.value)} placeholder="e.g. Show employees who joined this year" />
-              <p className="pl-muted">SQL generation uses the server date and any business context you provide in D. Review them with the generated SQL.</p>
+              <p className="pl-muted">SQL generation uses relevant definitions from D and the server date for relative periods. Review them with the generated SQL.</p>
               <div className="pl-counter">{question.length} / {MAX_QUESTION_CHARS}</div>
               <div className="vp-examples" aria-label="Example questions">
                 {["Show me Kasun's work phone", 'How many new hires joined my department last month?', 'How many employees are in my department?', 'Give me the gender distribution in my company', 'List employee names and work emails in my department', 'Chart monthly new hires in my department and forecast the next 3 months', 'Update the last name of employee 100003 to Perera'].map((example) =>
@@ -1181,19 +1182,23 @@ export default function NlPipeline() {
                 <>
                   <div className="pl-meta-row">
                     <span>Generated in {generated.ms} ms</span>
-                    {generated.metadata.resolvedRecord ? (
+                    {generated.metadata.resolvedRecord && (
                       <span>Directory match · {generated.metadata.resolvedRecord.label} · #{generated.metadata.resolvedRecord.id} · {generated.metadata.resolvedRecord.details.join(' · ')}</span>
-                    ) : <>
+                    )}
                     <span>{generated.metadata.total_tokens ?? '?'} tokens</span>
                     <span>Refinements: {generated.metadata.refinement_attempts ?? 0}</span>
                     <span className={generated.metadata.is_valid === false ? 'bad' : 'ok'}>Engine valid: {generated.metadata.is_valid === false ? 'no' : 'yes'}</span>
                     {generated.metadata.healed && <span className="ok">Self-healed</span>}
-                    </> }
                   </div>
-                  {generated.metadata.generation_context && (
+                  {Object.keys(generated.metadata.generation_context || {}).length > 0 && (
                     <section aria-label="SQL generation context">
                       <strong>Context sent to the model</strong>
-                      <p>Current date · {generated.metadata.generation_context.current_date} (UTC{generated.metadata.generation_context.utc_offset})</p>
+                      {generated.metadata.generation_context.current_date && (
+                        <p>Current date · {generated.metadata.generation_context.current_date} (UTC{generated.metadata.generation_context.utc_offset})</p>
+                      )}
+                      {generated.metadata.generation_context.resolved_entity && (
+                        <pre>{pretty(generated.metadata.generation_context.resolved_entity)}</pre>
+                      )}
                       {generated.metadata.generation_context.business_context && (
                         <pre>{pretty(generated.metadata.generation_context.business_context)}</pre>
                       )}

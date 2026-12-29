@@ -88,7 +88,7 @@ function policyToInjectedRules(policy) {
   return lines.join('\n');
 }
 
-async function translateQuestion(question, rules = null, businessContext) {
+async function translateQuestion(question, rules = null, businessContext, entity) {
   const url = process.env.NL_SERVICE_URL || DEFAULT_NL_SERVICE_URL;
   let response;
   try {
@@ -96,7 +96,7 @@ async function translateQuestion(question, rules = null, businessContext) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        user_query: question,
+        user_query: question, resolved_entity: entity,
         business_context: businessContext, injected_rules: rules
       }),
       signal: AbortSignal.timeout(Number(process.env.NL_SERVICE_TIMEOUT_MS || 120000))
@@ -124,6 +124,21 @@ async function translateQuestion(question, rules = null, businessContext) {
     metadata: payload.metadata || {},
     injectedRules: rules
   };
+}
+
+async function verifyEntity(sql, entity) {
+  const base = process.env.NL_SERVICE_URL || DEFAULT_NL_SERVICE_URL;
+  const url = base.replace(/\/translate\/?$/, '/verify-entity');
+  try {
+    const response = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sql, resolved_entity: entity }), signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) throw new Error();
+    return (await response.json()).matched === true;
+  } catch {
+    throw new SecureQueryError('ENTITY_CHECK_UNAVAILABLE', 'Could not verify the selected record. No query ran.', 503);
+  }
 }
 
 function writeServiceUrl() {
@@ -337,6 +352,7 @@ module.exports = {
   validateWithSecurityLayer,
   policyToInjectedRules,
   translateQuestion,
+  verifyEntity,
   translateWriteQuestion,
   executeAndMask,
   getSecurityRuntimeHealth,

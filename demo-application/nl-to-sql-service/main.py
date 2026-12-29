@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 
 import database
 import prompts
+from resolved_entity import matches_entity
 from generation_context import build_context, format_context
 import llm
 import schema_extractor
@@ -47,6 +48,7 @@ def translate(
     use_exemplars: bool = True,
     num_exemplars: int = 2,
     business_context: dict = None,
+    resolved_entity: dict = None,
 ) -> tuple[str, dict]:
     """
     Standard contract function for Member 1 translator engine with self-correction,
@@ -61,7 +63,7 @@ def translate(
     trace("FULL SCHEMA", full_schema_context)
 
     # Resolve target dialect
-    context = build_context(business_context)
+    context = build_context(business_context, question=nl_query, entity=resolved_entity)
     context_block = format_context(context)
     active_dialect = dialect or refinement_loop.connection_dialect(db_conn)
     trace("SQL DIALECT", active_dialect)
@@ -69,7 +71,15 @@ def translate(
     # 0A. Contextual Entity & Value Grounding (Task 4A)
     value_groundings_str = ""
     grounded_tables = set()
-    if use_entity_resolution:
+    contact_lookup = False
+    if resolved_entity:
+        # A confirmed ID supersedes speculative database value matches for this name.
+        grounded_tables.add(resolved_entity["table"])
+        if (resolved_entity["table"] == "employees" and re.search(r"\b(phone|mobile|contact|office number)\b", nl_query, re.I)
+                and "employee_contacts" in full_schema_context.lower()):
+            grounded_tables.add("employee_contacts")
+            contact_lookup = True
+    elif use_entity_resolution:
         with time_block("Contextual Entity & Value Grounding (Task 4A)", parent_summary=profiler.categories if profiler else None, category="Entity Resolution"):
             grounding_matches, grounded_tables = entity_resolver.resolve_grounded_entities(
                 nl_query=nl_query,
@@ -108,7 +118,8 @@ def translate(
 
     # 0C. Apply Task 1 Minimal-Context Schema Extraction
     if use_pruning:
-        pruned_schema, pruning_stats = schema_extractor.extract_minimal_schema(
+        focused = schema_extractor.focused_schema(schema_meta, protected_tables) if contact_lookup else None
+        pruned_schema, pruning_stats = focused or schema_extractor.extract_minimal_schema(
             nl_query,
             schema_meta, 
             profiler=profiler,
@@ -186,6 +197,7 @@ def translate(
             db_conn=db_conn,
             full_schema_meta=full_schema_context,
             context_block=context_block,
+            resolved_entity=resolved_entity,
             max_attempts=max_refinement_attempts,
             injected_rules=injected_rules,
             profiler=profiler,
@@ -204,6 +216,8 @@ def translate(
             token_stats["healed"] = False
             token_stats["is_valid"] = True
 
+    if not matches_entity(final_sql, resolved_entity, active_dialect):
+        raise ValueError("Could not verify the selected record in the generated SQL. No draft was released.")
     trace("FINAL FULL SQL QUERY", final_sql)
     token_stats = dict(token_stats or {}, generation_context=context)
     trace("ENGINE OUTPUT METADATA", token_stats)
@@ -254,7 +268,7 @@ def translate_write(
     if operation not in WRITE_OPERATIONS:
         raise ValueError(f"operation must be one of {', '.join(WRITE_OPERATIONS)}")
     full_schema_context = full_schema_meta or schema_meta
-    context = build_context(business_context)
+    context = build_context(business_context, question=nl_query)
     context_block = format_context(context)
     active_dialect = dialect or refinement_loop.connection_dialect(db_conn)
     trace("WRITE ENGINE INPUT", {"user_query": nl_query, "operation": operation, "dialect": active_dialect})

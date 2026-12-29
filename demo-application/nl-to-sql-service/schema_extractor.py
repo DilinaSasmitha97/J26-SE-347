@@ -134,6 +134,17 @@ class MinimalSchemaExtractor:
 
         return scores
 
+    def focused_schema(self, ddl, required):
+        # Only narrow an explicitly resolved lookup when every anchor exists.
+        tables = self._parse_ddl_into_tables(ddl)
+        names = [name for name in tables if name.lower() in required]
+        if len(names) != len(required):
+            return None
+        return "\n\n".join(tables[name]["raw_sql"] for name in names), {
+            "original_table_count": len(tables), "pruned_table_count": len(names),
+            "selected_tables": names, "needs_clarification": False,
+        }
+
     def _expand_foreign_key_graph(self, selected_tables: Set[str], tables: Dict[str, dict]) -> Set[str]:
         """
         Traverses Foreign Key connections so intermediate bridge tables are automatically included.
@@ -204,7 +215,7 @@ class MinimalSchemaExtractor:
                 clarification_suggestions = [t[0] for t in ranked_tables[:3]]
                 log_step("Question matched 0 tables. Triggering interactive clarification fallback.", level="WARN")
                 # Fallback to top_k tables to ensure pipeline continuity
-                relevant_tables = {t[0] for t in ranked_tables[:top_k]}
+                relevant_tables.update(t[0] for t in ranked_tables[:top_k])
                 
             # Expand Foreign Key Graph to preserve JOINs
             final_selected_tables = self._expand_foreign_key_graph(relevant_tables, tables)
@@ -240,3 +251,7 @@ _extractor_instance = MinimalSchemaExtractor()
 
 def extract_minimal_schema(question: str, full_ddl: str, top_k: int = 3, profiler=None, protected_tables: Optional[Set[str]] = None) -> tuple[str, dict]:
     return _extractor_instance.extract_minimal_schema(question, full_ddl, top_k=top_k, profiler=profiler, protected_tables=protected_tables)
+
+
+def focused_schema(ddl, required):
+    return _extractor_instance.focused_schema(ddl, required)

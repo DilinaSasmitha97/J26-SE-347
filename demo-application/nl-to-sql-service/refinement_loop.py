@@ -5,6 +5,7 @@ from typing import Optional, Tuple, List, Dict, Any
 from profiler import time_block, log_step, trace
 import llm
 import prompts
+from resolved_entity import matches_entity
 
 def connection_dialect(db_conn) -> str:
     """
@@ -339,6 +340,7 @@ def execute_refinement_loop(
     profiler=None,
     dialect: Optional[str] = None,
     context_block: str = "",
+    resolved_entity: Optional[dict] = None,
 ) -> Tuple[str, bool, int, Dict[str, Any]]:
     """
     Autonomous Query Refinement Loop (Task 3).
@@ -358,7 +360,15 @@ def execute_refinement_loop(
     """
     with time_block("Automated Query Refinement Loop (Task 3)", parent_summary=profiler.categories if profiler else None, category="Self-Correction Refinement Loop"):
         # Step 1: Validate initial SQL
-        is_valid, error_msg, err_type = dry_run_validate(initial_sql, db_conn)
+        active_dialect = dialect or connection_dialect(db_conn)
+
+        def validate_draft(sql):
+            if not matches_entity(sql, resolved_entity, active_dialect):
+                expected = f"{resolved_entity['table']}.{resolved_entity['key']} = {resolved_entity['id']}"
+                return False, f"Missing mandatory WHERE predicate {expected}. Use the selected ID.", "ENTITY_MISMATCH"
+            return dry_run_validate(sql, db_conn)
+
+        is_valid, error_msg, err_type = validate_draft(initial_sql)
         trace("INITIAL SQL VALIDATION", {"sql": initial_sql, "valid": is_valid,
             "error": error_msg, "error_type": err_type,
             "validation_mode": "compiler dry-run" if db_conn is not None else "structural check"})
@@ -380,7 +390,7 @@ def execute_refinement_loop(
         if err_type == "SYNTAX_ERROR":
             sanitized_sql = sanitize_sql_keyword_spacing(initial_sql)
             if sanitized_sql != initial_sql:
-                is_sanitized_valid, s_err, s_type = dry_run_validate(sanitized_sql, db_conn)
+                is_sanitized_valid, s_err, s_type = validate_draft(sanitized_sql)
                 trace("SPACING SANITIZER OUTPUT", {"sql": sanitized_sql, "valid": is_sanitized_valid, "error": s_err})
                 if is_sanitized_valid:
                     refinement_stats["healed"] = True
@@ -388,8 +398,6 @@ def execute_refinement_loop(
                     log_step("Initial SQL syntax healed by compiler-gated spacing sanitizer (0 tokens).", level="SUCCESS")
                     return sanitized_sql, True, 0, refinement_stats
 
-        # Determine target SQL dialect
-        active_dialect = dialect or connection_dialect(db_conn)
 
         log_step(f"Dry-run validation failed on initial SQL ({err_type}): {error_msg}. Starting refinement loop ({active_dialect.upper()}, max {max_attempts} attempts)...", level="WARN")
 
@@ -432,11 +440,11 @@ def execute_refinement_loop(
                     break
 
                 # Re-validate with database compiler
-                is_valid, error_msg, err_type = dry_run_validate(refined_sql, db_conn)
+                is_valid, error_msg, err_type = validate_draft(refined_sql)
                 if not is_valid and err_type == "SYNTAX_ERROR":
                     sanitized_refined = sanitize_sql_keyword_spacing(refined_sql)
                     if sanitized_refined != refined_sql:
-                        s_valid, s_err, s_type = dry_run_validate(sanitized_refined, db_conn)
+                        s_valid, s_err, s_type = validate_draft(sanitized_refined)
                         if s_valid:
                             is_valid = True
                             refined_sql = sanitized_refined

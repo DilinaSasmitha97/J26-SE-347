@@ -548,7 +548,14 @@ it('waits for a directory selection before drafting a contact lookup', async () 
       message: 'Which record did you mean?', choices: [
         { id: 12, label: 'Kasun Silva', details: ['Department Sales', 'Position Analyst'] },
         { id: 18, label: 'Kasun Perera', details: ['Department IT', 'Position Engineer'] }
-      ] }));
+      ] }))
+    .mockImplementationOnce(async () => reply({
+      sql: 'SELECT work_email FROM employees WHERE employee_id = 18', question: "Kasun's phone number",
+      generation: { metadata: {
+        resolvedRecord: { id: 18, label: 'Kasun Perera', details: ['Department IT'] },
+        generation_context: { resolved_entity: { table: 'employees', key: 'employee_id', id: 18 } }
+      } }
+    }));
   vi.stubGlobal('fetch', fetch);
   render(<NlPipeline />);
   fireEvent.change(screen.getByLabelText('User policy'), { target: { value: JSON.stringify(policy) } });
@@ -561,4 +568,8 @@ it('waits for a directory selection before drafting a contact lookup', async () 
   await screen.findByLabelText('Generated SQL');
   expect(bodiesFor(fetch, GENERATE)[1].selectedRecordId).toBe(18);
   expect(screen.queryByLabelText('Record selection')).toBeNull();
+  expect(screen.queryByText(/Current date ·/)).toBeNull();
+  expect(screen.getByText(/Directory match · Kasun Perera/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
+  await waitFor(() => expect(bodiesFor(fetch, '/api/secure-query')[0].selectedRecordId).toBe(18));
 });

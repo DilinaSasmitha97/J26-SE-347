@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
 import main
+from resolved_entity import ResolvedEntity, matches_entity
 import llm
 import schema_extractor
 import database
@@ -33,7 +34,18 @@ app.add_middleware(
 
 # ----------------- Data Models -----------------
 
+class EntityCheck(BaseModel):
+    sql: str
+    resolved_entity: ResolvedEntity
+
+
+@app.post("/api/v1/verify-entity")
+def verify_entity(req: EntityCheck):
+    return {"matched": matches_entity(req.sql, req.resolved_entity.model_dump())}
+
+
 class TranslateRequest(BaseModel):
+    resolved_entity: Optional[ResolvedEntity] = None
     business_context: Optional[dict[str, Any]] = None
     user_query: str = Field(..., description="Natural language question from the user", example="List all active employees and their departments")
     db_id: Optional[str] = Field("default", description="Database identifier: default (multitenant_hr) or nemsuerp", example="default")
@@ -167,6 +179,7 @@ def translate_query(req: TranslateRequest):
             nl_query=req.user_query,
             schema_meta=schema_meta,
             business_context=req.business_context,
+            resolved_entity=req.resolved_entity.model_dump() if req.resolved_entity else None,
             injected_rules=rules_text,
             use_pruning=req.use_pruning,
             enable_refinement=req.enable_refinement,

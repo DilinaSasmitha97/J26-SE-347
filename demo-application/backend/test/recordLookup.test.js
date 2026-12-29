@@ -19,7 +19,14 @@ const run = changes => resolveLookup({ question, policy, user, verify: permit,
 test('duplicate names require selection and a new authorization check on resubmit', async t => {
   let reads = 0;
   const server = createApp({
-    translateQuestion: async () => assert.fail('No speculative SQL'),
+    translateQuestion: async (text, rules, business, entity) => {
+      assert.equal(reads, 2);
+      assert.equal(text, question);
+      assert.deepEqual(entity, { table: 'employees', key: 'employee_id', id: 12 });
+      assert.equal(business, undefined);
+      return { sql: 'SELECT employee_id FROM employees WHERE employee_id = 12',
+        metadata: { generation_context: { resolved_entity: entity } } };
+    },
     verifySql: async request => {
       assert.match(request.sql, /department_name.*position_title/);
       assert.doesNotMatch(request.sql, /phone|contact|kasun/i);
@@ -43,14 +50,14 @@ test('duplicate names require selection and a new authorization check on resubmi
   assert.deepEqual(result.choices.map(c => c.id), [11,12]);
   assert.equal(result.sql, undefined);
   const selected = await send(12);
-  assert.match(selected.sql, /employee_id = 12 AND c.contact_type = 'WORK_PHONE'/);
-  assert.match(selected.sql, /full_name.*department_id.*contact_value/);
+  assert.match(selected.sql, /employee_id = 12/);
+  assert.equal(selected.generation.metadata.resolvedRecord.label, 'Kasun Silva');
   assert.equal(reads, 2);
   assert.equal((await send(77)).code, 'LOOKUP_FAILED');
 });
 
 test('single exact match, approximate suggestions, no match and stale choices', async () => {
-  assert.match((await run({ question: 'Email of Ms. Kasun Silva' })).sql, /work_email.*employee_id = 12/);
+  assert.equal((await run({ question: 'Email of Ms. Kasun Silva' })).entity.id, 12);
   const suggestion = await run({ question: 'Phone number of Kausn', execute: async () => ({ rows: rows.slice(0,1) }) });
   assert.equal(suggestion.approximate, true);
   assert.equal(suggestion.choices.length, 1);
@@ -63,8 +70,8 @@ test('single exact match, approximate suggestions, no match and stale choices', 
 });
 
 test('project lookups, policy blocks, truncation and unrelated questions', async () => {
-  assert.match((await run({ question: 'Status of project Atlas', execute: async () => ({ rows: [[4,'Atlas','AT',7]] }) })).sql,
-    /project_status FROM projects WHERE project_id = 4/);
+  assert.deepEqual((await run({ question: 'Status of project Atlas', execute: async () => ({ rows: [[4,'Atlas','AT',7]] }) })).entity,
+    { table: 'projects', key: 'project_id', id: 4 });
   await assert.rejects(run({ verify: async () => ({ passed: false }), execute: () => assert.fail() }), /authorized/);
   await assert.rejects(run({ execute: async () => ({ rows, truncated: true }) }), /exceeds/);
   for (const q of ['When did Kasun join?', 'Can you show me Kasun phone number?', 'What is the contact number of Mr. Kasun?', 'Which department is Kasun in?'])
@@ -97,13 +104,13 @@ test('SQL filters a 12k directory before LIMIT, including swaps, apostrophes and
       return { rows, rowCount: rows.length };
     }
   };
-  assert.match((await run(harness)).sql, /employee_id = 12001/);
+  assert.equal((await run(harness)).entity.id, 12001);
   for (const name of ['Kausn', 'Kasu', 'Ksun', 'Xasun']) {
     const result = await run({ ...harness, question: 'Email of ' + name });
     assert.deepEqual(result.choices.map(c => c.id), [12001]);
     assert.equal(result.approximate, true);
   }
-  assert.match((await run({ ...harness, question: "Email of O'Neil" })).sql, /employee_id = 12003/);
+  assert.equal((await run({ ...harness, question: "Email of O'Neil" })).entity.id, 12003);
   assert.equal(Math.max(...counts), 1);
   db.exec("UPDATE employees SET first_name='Alex',full_name='Alex Smith' WHERE employee_id<=10000");
   const exactLimit = await run({ ...harness, question: 'Email of Alex' });
@@ -142,4 +149,26 @@ test('only discovers conventional business fields supplied by trusted schema met
   assert.equal(parseLookup('Email of supplier Acme', schema).column, 'email');
   assert.equal(parseLookup('Email of supplier Acme', {}), null);
   assert.equal(parseLookup('Password of customer Kasun', schema), null);
+});
+
+test('rechecks the selected key on final SQL before execution', async t => {
+  const server = createApp({
+    verifySql: async request => request.sql.includes('lookupValue') ? permit(request) : { ...verified, finalSql: 'rewritten draft' },
+    executeAndMask: async sql => {
+      assert.match(sql, /department_name/);
+      return { rows };
+    },
+    verifyEntity: async (sql, entity) => {
+      assert.equal(sql, 'rewritten draft');
+      assert.equal(entity.id, 12);
+      return false;
+    }
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const res = await fetch('http://127.0.0.1:' + server.address().port + '/api/secure-query', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user, policy, question, sql: 'SELECT full_name FROM employees WHERE employee_id = 11', selectedRecordId: 12, execute: true })
+  });
+  assert.equal((await res.json()).code, 'ENTITY_MISMATCH');
 });

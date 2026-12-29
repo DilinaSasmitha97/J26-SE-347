@@ -12,3 +12,4 @@ pymysql
 cryptography
 pyngrok
 httpx
+sqlglot==30.21.0
