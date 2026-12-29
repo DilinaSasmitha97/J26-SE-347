@@ -268,7 +268,8 @@ def build_refinement_prompt(
     current_schema: str,
     supplemental_schema: Optional[str] = None,
     injected_rules: Optional[str] = None,
-    dialect: str = "sqlite"
+    dialect: str = "sqlite",
+    context_block: str = "",
 ) -> str:
     """
     Constructs a targeted self-correction prompt showing the user question, 
@@ -287,7 +288,7 @@ def build_refinement_prompt(
 
 /* Given the following database schema:
 {current_schema}
-*/{extra_schema_block}{rules_block}
+*/{extra_schema_block}{rules_block}{context_block}
 
 /* User Request: {nl_query} */
 
@@ -336,7 +337,8 @@ def execute_refinement_loop(
     max_attempts: int = 2,
     injected_rules: Optional[str] = None,
     profiler=None,
-    dialect: Optional[str] = None
+    dialect: Optional[str] = None,
+    context_block: str = "",
 ) -> Tuple[str, bool, int, Dict[str, Any]]:
     """
     Autonomous Query Refinement Loop (Task 3).
@@ -416,6 +418,7 @@ def execute_refinement_loop(
                     current_schema=accumulated_schema,
                     supplemental_schema=supplemental_schema_str,
                     injected_rules=injected_rules,
+                    context_block=context_block,
                     dialect=active_dialect
                 )
 

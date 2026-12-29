@@ -528,10 +528,12 @@ export default function NlPipeline() {
   const [question, setQuestion] = useState(SAMPLE_QUESTION);
   const [policyText, setPolicyText] = useState('');
   const [userText, setUserText] = useState('');
+  const [businessText, setBusinessText] = useState('');
   const [rulesText, setRulesText] = useState('');
-  const [files, setFiles] = useState({ policy: '', user: '', rules: '' });
+  const [files, setFiles] = useState({ policy: '', user: '', rules: '', business: '' });
 
   const [genState, setGenState] = useState('idle');
+  const [lookup, setLookup] = useState(null);
   const [genError, setGenError] = useState(null);
   const [generated, setGenerated] = useState(null); // { sql, metadata, ms }
   const [sql, setSql] = useState('');
@@ -570,6 +572,7 @@ export default function NlPipeline() {
   };
 
   const invalidateDraft = () => {
+    setLookup(null);
     setGenerated(null); setSql(''); setGenState('idle'); setGenError(null); clearVerification();
   };
 
@@ -674,11 +677,13 @@ export default function NlPipeline() {
   const resetAll = () => {
     cancelClassification();
     setClassification(NO_CLASSIFICATION);
+    setLookup(null);
     setQuestion(SAMPLE_QUESTION);
     setPolicyText('');
     setUserText('');
+    setBusinessText('');
     setRulesText('');
-    setFiles({ policy: '', user: '', rules: '' });
+    setFiles({ policy: '', user: '', rules: '', business: '' });
     setGenState('idle'); setGenError(null); setGenerated(null); setSql('');
     clearVerification();
     setLogs([]);
@@ -687,19 +692,22 @@ export default function NlPipeline() {
   // ---- Step 1b: generate an editable draft without executing it -----------
   // Runs on Continue to SQL, or on Continue without classification after a
   // failed classification. The classification is never added to the request.
-  const generateSql = async ({ withoutClassification = false } = {}) => {
+  const generateSql = async ({ withoutClassification = false, selectedRecordId } = {}) => {
     const writing = Boolean(currentWriteIntent);
     if (busy || !(writing || classified || (withoutClassification && classificationFailed))) return;
+    setLookup(null);
     setGenerated(null); setSql(''); setGenError(null);
     clearVerification();
     if (withoutClassification && !writing) log('INTENT', 'warn', 'Continuing to SQL generation without a classification for this question.');
-    log('STEP 1', 'info', 'Continue to SQL clicked. Validating the question and the three JSON inputs.');
+    log('STEP 1', 'info', 'Continue to SQL clicked. Validating the question and the JSON inputs.');
 
     const q = question.trim();
     const policy = parseObject('User policy', policyText);
     const user = parseObject('Authenticated user', userText);
     const rules = rulesText.trim() ? parseObject('NL-to-SQL rules', rulesText) : { value: null };
+    const business = businessText.trim() ? parseObject('Business context', businessText) : {};
     const problems = [
+      business.error,
       !q && 'Natural language question is empty.',
       q.length > MAX_QUESTION_CHARS && `Question is ${q.length} characters; the limit is ${MAX_QUESTION_CHARS}.`,
       policy.error, user.error, rules.error,
@@ -720,13 +728,19 @@ export default function NlPipeline() {
       return;
     }
     log('STEP 1', 'success', `Inputs valid. Requesting SQL generation for ${u.userId} using the pasted context.`);
-    log('NL-TO-SQL', 'info', 'Only the natural-language question and pasted NL-to-SQL rules are forwarded to the SQL service. The gateway keeps user and policy context for validation and execution.');
+    log('NL-TO-SQL', 'info', 'The question, optional business context and NL-to-SQL rules are forwarded to the SQL service. The gateway keeps user and policy context for validation and execution.');
 
     setGenState('loading');
-    const body = { question: q, user: u, policy: policy.value, rules: rules.value };
+    const body = { question: q, user: u, policy: policy.value, rules: rules.value, ...(business.value && { businessContext: business.value }), selectedRecordId };
     log('NL-TO-SQL', 'info', 'POST /api/generate-sql → backend gateway. Generate a SQL draft for review before validation and execution.', body);
     const res = await postJson(GENERATE_SQL_URL, body, PIPELINE_TIMEOUT_MS);
 
+    if (res.ok && res.data?.status === 'NEEDS_SELECTION') {
+      setLookup({ ...res.data, withoutClassification });
+      setGenState('idle');
+      log('LOOKUP', 'info', res.data.message);
+      return;
+    }
     if (!res.ok || !res.data?.sql) {
       const message = describeError(res, PIPELINE_TIMEOUT_MS);
       log('PIPELINE', 'error', `Secure generation failed after ${res.ms} ms: ${message}`, res.data || undefined);
@@ -1081,19 +1095,22 @@ export default function NlPipeline() {
               <label className="pl-label" htmlFor="pl-question">Natural language question</label>
               <textarea id="pl-question" className="pl-question" value={question} maxLength={MAX_QUESTION_CHARS} disabled={busy}
                 onChange={(event) => changeQuestion(event.target.value)} placeholder="e.g. Show employees who joined this year" />
+              <p className="pl-muted">SQL generation uses the server date and any business context you provide in D. Review them with the generated SQL.</p>
               <div className="pl-counter">{question.length} / {MAX_QUESTION_CHARS}</div>
               <div className="vp-examples" aria-label="Example questions">
-                {['How many employees are in my department?', 'Give me the gender distribution in my company', 'List employee names and work emails in my department', 'Chart monthly new hires in my department and forecast the next 3 months', 'Update the last name of employee 100003 to Perera'].map((example) =>
+                {["Show me Kasun's work phone", 'How many new hires joined my department last month?', 'How many employees are in my department?', 'Give me the gender distribution in my company', 'List employee names and work emails in my department', 'Chart monthly new hires in my department and forecast the next 3 months', 'Update the last name of employee 100003 to Perera'].map((example) =>
                   <button key={example} type="button" className="pl-ghost" disabled={busy} onClick={() => changeQuestion(example)}>{example}</button>)}
               </div>
 
               <div className="pl-json-grid">
                 <JsonUpload number="A" icon="file" title="User policy" description="Paste the policy to apply to this query"
-                  text={policyText} onText={(value) => { setPolicyText(value); clearVerification(); }} onFormat={setPolicyText} fileName={files.policy} onFileName={setFile('policy')} log={log} disabled={busy} />
+                  text={policyText} onText={(value) => { setPolicyText(value); setLookup(null); generated?.metadata.resolvedRecord ? invalidateDraft() : clearVerification(); }} onFormat={setPolicyText} fileName={files.policy} onFileName={setFile('policy')} log={log} disabled={busy} />
                 <JsonUpload number="B" icon="user" title="Authenticated user" description="Paste the identity claims used to resolve policy filters"
-                  text={userText} onText={(value) => { setUserText(value); clearVerification(); }} onFormat={setUserText} fileName={files.user} onFileName={setFile('user')} log={log} disabled={busy} />
+                  text={userText} onText={(value) => { setUserText(value); setLookup(null); generated?.metadata.resolvedRecord ? invalidateDraft() : clearVerification(); }} onFormat={setUserText} fileName={files.user} onFileName={setFile('user')} log={log} disabled={busy} />
                 <JsonUpload number="C" icon="code" title="NL-to-SQL rules" description="Optional additional instructions for SQL generation"
                   text={rulesText} onText={(value) => { setRulesText(value); invalidateDraft(); }} onFormat={setRulesText} fileName={files.rules} onFileName={setFile('rules')} log={log} disabled={busy} optional />
+                <JsonUpload number="D" icon="file" title="Business context" description={'Sent with each draft until cleared. Example: {"glossary":{"OT":"Overtime"},"currency":"LKR"}'}
+                  text={businessText} onText={(value) => { setBusinessText(value); invalidateDraft(); }} onFormat={setBusinessText} fileName={files.business} onFileName={setFile('business')} log={log} disabled={busy} optional />
               </div>
 
               {currentWriteIntent
@@ -1101,6 +1118,20 @@ export default function NlPipeline() {
                 : <IntentClassificationCard status={currentClassification.status} result={currentClassification.result}
                   error={currentClassification.error} onRetry={classifyQuestion} disabled={busy} />}
 
+              {lookup && (
+                <section className="pl-lookup" aria-label="Record selection" aria-live="polite">
+                  <strong>{lookup.message}</strong>
+                  <p>Search for “{lookup.name}” · {lookup.field}</p>
+                  {lookup.choices.map(record => (
+                    <button key={record.id} type="button" disabled={busy}
+                      onClick={() => generateSql({ withoutClassification: lookup.withoutClassification, selectedRecordId: record.id })}>
+                      <strong>{record.label} · #{record.id}</strong>
+                      <span>{record.details.join(' · ')}</span>
+                    </button>
+                  ))}
+                  <small>Edit the question to search again. Selecting a record only prepares a draft.</small>
+                </section>
+              )}
               {genError && <div className="pl-banner fail"><Icon name="close" size={16} /> {genError}</div>}
               <div className="pl-actions">
                 <span className="pl-muted">{currentWriteIntent
@@ -1150,11 +1181,24 @@ export default function NlPipeline() {
                 <>
                   <div className="pl-meta-row">
                     <span>Generated in {generated.ms} ms</span>
+                    {generated.metadata.resolvedRecord ? (
+                      <span>Directory match · {generated.metadata.resolvedRecord.label} · #{generated.metadata.resolvedRecord.id} · {generated.metadata.resolvedRecord.details.join(' · ')}</span>
+                    ) : <>
                     <span>{generated.metadata.total_tokens ?? '?'} tokens</span>
                     <span>Refinements: {generated.metadata.refinement_attempts ?? 0}</span>
                     <span className={generated.metadata.is_valid === false ? 'bad' : 'ok'}>Engine valid: {generated.metadata.is_valid === false ? 'no' : 'yes'}</span>
                     {generated.metadata.healed && <span className="ok">Self-healed</span>}
+                    </> }
                   </div>
+                  {generated.metadata.generation_context && (
+                    <section aria-label="SQL generation context">
+                      <strong>Context sent to the model</strong>
+                      <p>Current date · {generated.metadata.generation_context.current_date} (UTC{generated.metadata.generation_context.utc_offset})</p>
+                      {generated.metadata.generation_context.business_context && (
+                        <pre>{pretty(generated.metadata.generation_context.business_context)}</pre>
+                      )}
+                    </section>
+                  )}
                   {generated.injectedRules && <details><summary>NL-to-SQL rules sent</summary><pre>{typeof generated.injectedRules === 'string' ? generated.injectedRules : pretty(generated.injectedRules)}</pre></details>}
                   <p className="pl-muted">{writeMode
                     ? 'This statement is never run directly. The gateway checks your role permission, adds tenant and row scope, simulates it in a rolled-back transaction and shows you the affected rows before anything is sent for approval.'

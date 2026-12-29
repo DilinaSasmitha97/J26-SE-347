@@ -34,6 +34,7 @@ app.add_middleware(
 # ----------------- Data Models -----------------
 
 class TranslateRequest(BaseModel):
+    business_context: Optional[dict[str, Any]] = None
     user_query: str = Field(..., description="Natural language question from the user", example="List all active employees and their departments")
     db_id: Optional[str] = Field("default", description="Database identifier: default (multitenant_hr) or nemsuerp", example="default")
     schema_meta: Optional[str] = Field(None, description="Optional DDL schema. If omitted, default multi-tenant HR schema is loaded automatically.")
@@ -48,6 +49,7 @@ class TranslateResponse(BaseModel):
     metadata: dict
 
 class AskRequest(BaseModel):
+    business_context: Optional[dict[str, Any]] = None
     question: str = Field(..., description="Natural language question to query against the database", example="Show top 5 employees by basic salary")
     db_id: Optional[str] = Field("default", description="Database identifier: default (multitenant_hr) or nemsuerp", example="default")
     injected_rules: Optional[str] = Field(None, description="Security / Tenant isolation rules from Member 3", example="STRICT CONSTRAINT: Filter by tenant_id = 101")
@@ -164,6 +166,7 @@ def translate_query(req: TranslateRequest):
         sql, token_stats = main.translate(
             nl_query=req.user_query,
             schema_meta=schema_meta,
+            business_context=req.business_context,
             injected_rules=rules_text,
             use_pruning=req.use_pruning,
             enable_refinement=req.enable_refinement,
@@ -202,6 +205,7 @@ def translate_query(req: TranslateRequest):
         end_trace(trace_token)
 
 class TranslateWriteRequest(BaseModel):
+    business_context: Optional[dict[str, Any]] = None
     user_query: str = Field(..., description="Natural language data change request", example="Set the employment status of employee 100003 to RESIGNED")
     operation: str = Field(..., description="UPDATE, DELETE or INSERT, as detected by the security gateway", example="UPDATE")
     db_id: Optional[str] = Field("default", description="Database identifier")
@@ -241,6 +245,7 @@ def translate_write_query(req: TranslateWriteRequest):
             nl_query=req.user_query,
             schema_meta=schema_meta,
             operation=operation,
+            business_context=req.business_context,
             injected_rules=rules_text,
             use_pruning=req.use_pruning,
             db_conn=conn,
@@ -287,6 +292,7 @@ def ask_database(req: AskRequest):
         sql, token_stats = main.translate(
             nl_query=req.question,
             schema_meta=schema_meta,
+            business_context=req.business_context,
             injected_rules=req.injected_rules,
             use_pruning=True,
             enable_refinement=True,

@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 
 import database
 import prompts
+from generation_context import build_context, format_context
 import llm
 import schema_extractor
 import refinement_loop
@@ -44,7 +45,8 @@ def translate(
     use_entity_resolution: bool = True,
     use_relationship_mapping: bool = True,
     use_exemplars: bool = True,
-    num_exemplars: int = 2
+    num_exemplars: int = 2,
+    business_context: dict = None,
 ) -> tuple[str, dict]:
     """
     Standard contract function for Member 1 translator engine with self-correction,
@@ -59,6 +61,8 @@ def translate(
     trace("FULL SCHEMA", full_schema_context)
 
     # Resolve target dialect
+    context = build_context(business_context)
+    context_block = format_context(context)
     active_dialect = dialect or refinement_loop.connection_dialect(db_conn)
     trace("SQL DIALECT", active_dialect)
 
@@ -105,7 +109,7 @@ def translate(
     # 0C. Apply Task 1 Minimal-Context Schema Extraction
     if use_pruning:
         pruned_schema, pruning_stats = schema_extractor.extract_minimal_schema(
-            nl_query, 
+            nl_query,
             schema_meta, 
             profiler=profiler,
             protected_tables=protected_tables if protected_tables else None
@@ -149,6 +153,7 @@ def translate(
             dialect=active_dialect,
             value_groundings=value_groundings_str,
             join_paths=join_paths_str,
+            context_block=context_block,
             exemplars=exemplars_str
         )
         
@@ -180,6 +185,7 @@ def translate(
             schema_meta=schema_meta,
             db_conn=db_conn,
             full_schema_meta=full_schema_context,
+            context_block=context_block,
             max_attempts=max_refinement_attempts,
             injected_rules=injected_rules,
             profiler=profiler,
@@ -199,6 +205,7 @@ def translate(
             token_stats["is_valid"] = True
 
     trace("FINAL FULL SQL QUERY", final_sql)
+    token_stats = dict(token_stats or {}, generation_context=context)
     trace("ENGINE OUTPUT METADATA", token_stats)
     return final_sql, token_stats
 
@@ -234,6 +241,7 @@ def translate_write(
     full_schema_meta: str = None,
     dialect: str = None,
     use_entity_resolution: bool = True,
+    business_context: dict = None,
 ) -> tuple[str, dict]:
     """
     Translate a data modification request into one UPDATE / DELETE / INSERT.
@@ -246,6 +254,8 @@ def translate_write(
     if operation not in WRITE_OPERATIONS:
         raise ValueError(f"operation must be one of {', '.join(WRITE_OPERATIONS)}")
     full_schema_context = full_schema_meta or schema_meta
+    context = build_context(business_context)
+    context_block = format_context(context)
     active_dialect = dialect or refinement_loop.connection_dialect(db_conn)
     trace("WRITE ENGINE INPUT", {"user_query": nl_query, "operation": operation, "dialect": active_dialect})
 
@@ -266,7 +276,7 @@ def translate_write(
         trace("WRITE SCHEMA PRUNING STATS", pruning_stats)
 
     prompt_string = prompts.generate_write_prompt(
-        schema_meta, nl_query, operation,
+        schema_meta, nl_query, operation, context_block=context_block,
         injected_rules=injected_rules, dialect=active_dialect, value_groundings=value_groundings_str
     )
     trace("FINAL WRITE PROMPT", prompt_string)
@@ -276,7 +286,7 @@ def translate_write(
 
     if not isinstance(token_stats, dict):
         token_stats = {}
-    token_stats.update(operation=operation, refinement_attempts=0, healed=False,
+    token_stats.update(generation_context=context, operation=operation, refinement_attempts=0, healed=False,
                        is_valid=final_sql.upper().startswith(operation), dialect=active_dialect)
     return final_sql, token_stats
 

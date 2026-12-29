@@ -528,3 +528,37 @@ it('a non-forecast question shows no LIMIT warning', async () => {
   fireEvent.change(screen.getByLabelText('Generated SQL'), { target: { value: `${sql} LIMIT 100` } });
   expect(screen.queryByText(/the SQL has a LIMIT/)).toBeNull();
 });
+
+it('sends custom business context only to generation', async () => {
+  const fetch = fakeFetch();
+  vi.stubGlobal('fetch', fetch);
+  render(<NlPipeline />);
+  const custom = { glossary: { OT: 'Order total' }, currency: 'LKR' };
+  fireEvent.change(screen.getByLabelText('Business context'), { target: { value: JSON.stringify(custom) } });
+  await generate();
+  expect(bodiesFor(fetch, GENERATE)[0].businessContext).toEqual(custom);
+  expect(bodiesFor(fetch, CLASSIFY)[0]).not.toHaveProperty('businessContext');
+});
+
+it('waits for a directory selection before drafting a contact lookup', async () => {
+  const fetch = fakeFetch();
+  fetch.mockImplementationOnce(async () => reply({ isWrite: false }))
+    .mockImplementationOnce(async () => reply(classified("Kasun's phone number")))
+    .mockImplementationOnce(async () => reply({ status: 'NEEDS_SELECTION', name: 'Kasun', field: 'phone number',
+      message: 'Which record did you mean?', choices: [
+        { id: 12, label: 'Kasun Silva', details: ['Department Sales', 'Position Analyst'] },
+        { id: 18, label: 'Kasun Perera', details: ['Department IT', 'Position Engineer'] }
+      ] }));
+  vi.stubGlobal('fetch', fetch);
+  render(<NlPipeline />);
+  fireEvent.change(screen.getByLabelText('User policy'), { target: { value: JSON.stringify(policy) } });
+  fireEvent.change(screen.getByLabelText('Authenticated user'), { target: { value: JSON.stringify(user) } });
+  await classify("Kasun's phone number");
+  fireEvent.click(continueButton());
+  const option = await screen.findByRole('button', { name: /Kasun Perera.*Engineer/ });
+  expect(screen.queryByLabelText('Generated SQL')).toBeNull();
+  fireEvent.click(option);
+  await screen.findByLabelText('Generated SQL');
+  expect(bodiesFor(fetch, GENERATE)[1].selectedRecordId).toBe(18);
+  expect(screen.queryByLabelText('Record selection')).toBeNull();
+});

@@ -184,6 +184,31 @@ read-only SQLite database if MySQL is unavailable or rejects authentication.
 Set `DB_TYPE=sqlite` to select SQLite directly, or `SQLITE_FALLBACK=false` to
 require MySQL.
 
+## Name lookup before SQL generation
+
+With a populated enterprise_hrms_alpha database, use the pipeline and try
+“Give me Mr Kasun's phone number”, “When did Kasun join?”, “Email of Kausn”
+or “Status of project Atlas”. Use a real name from the test database.
+Generic phone means work phone. Ask for mobile or home phone explicitly.
+Additional employee fields include job title, department, employment status and employee number.
+Project fields include code, start date, actual end date and status.
+
+The gateway recognizes specific English lookup patterns in backend/src/services/recordLookup.js.
+It checks a directory query through the normal policy, tenant and masking path.
+A single exact full name or name component gives a draft. Multiple exact matches
+or approximate matches return NEEDS_SELECTION with authorized labels and IDs.
+Send selectedRecordId with the same generation request. The server repeats the
+lookup before preparing a fixed SQL draft for that ID. No phone numbers are
+requested during matching. The editor still requires Validate & execute.
+
+These fixed drafts bypass model prompts including sections C and D. The policy
+and user in A and B still apply. Unrecognized questions follow the normal pipeline.
+Only visible names can match, so masking may prevent matches. The demo stops
+above 1,000 authorized directory rows or 12 matches instead of choosing from
+incomplete results. Very short names (under four characters) require exact spelling.
+No directory data is cached. The bundled 14-table SQLite dataset is not the
+68-table HRMS schema used for this feature.
+
 ## Main endpoints
 
 - `POST /api/classify-intent`: `{ "nl_query": "..." }` (1-2,000 characters) →

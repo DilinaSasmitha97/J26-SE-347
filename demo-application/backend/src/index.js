@@ -41,7 +41,10 @@ function createEffectivePolicy(context, policy) {
 }
 
 function validateContextRequest(body) {
-  const { user, policy, rules } = body || {};
+  const { user, policy, rules, businessContext } = body || {};
+  if (businessContext != null && (typeof businessContext !== 'object' || Array.isArray(businessContext))) {
+    return { error: 'Business context must be a JSON object.' };
+  }
   if (!user || typeof user !== 'object' || Array.isArray(user)) return { error: 'Paste the authenticated user JSON object.' };
   if (typeof user.userId !== 'string' || !user.userId.trim()) return { error: 'Authenticated user must contain a non-empty userId.' };
   if (!policy || typeof policy !== 'object' || Array.isArray(policy)) return { error: 'Paste the user policy JSON object.' };
@@ -174,6 +177,8 @@ async function unavailableWriteEngine() {
     'Data modification needs the MySQL (InnoDB) database so it can be simulated in a rolled-back transaction. DB_TYPE=sqlite is read-only.', 503);
 }
 
+const { resolveLookup } = require('./services/recordLookup');
+
 function createApp(dependencies = {}) {
   const app = express();
   const presenter = dependencies.presentationService || presentationService;
@@ -183,6 +188,11 @@ function createApp(dependencies = {}) {
   const resultStore = dependencies.resultStore || createResultStore();
   const translateWrite = dependencies.translateWriteQuestion || translateWriteQuestion;
   const translateRead = dependencies.translateQuestion || translateQuestion;
+  async function readDraft(question, body, { effectivePolicy, user, rules }) {
+    const lookup = await resolveLookup({ question, selectedId: body.selectedRecordId,
+      policy: effectivePolicy, user, verify: verifyQuery, execute: runMaskedQuery });
+    return lookup || translateRead(question, rules, body.businessContext);
+  }
   // Created on first use so importing the app never opens the system DB.
   let writeWorkflow = dependencies.writeWorkflow || null;
   const getWorkflow = () => {
@@ -389,8 +399,9 @@ function createApp(dependencies = {}) {
       // through the simulate -> confirm -> approve workflow (/api/write/*).
       const operationIntent = detectWriteIntent(question);
       const generation = operationIntent.isWrite
-        ? await translateWrite(question, operationIntent.operation, rules)
-        : await translateRead(question, rules);
+        ? await translateWrite(question, operationIntent.operation, rules, req.body.businessContext)
+        : await readDraft(question, req.body, context.value);
+      if (generation?.status === 'NEEDS_SELECTION') return res.json(generation);
       return res.json({
         status: 'GENERATED',
         mode: operationIntent.isWrite ? 'WRITE' : 'READ',
@@ -403,7 +414,7 @@ function createApp(dependencies = {}) {
         elapsedMs: Date.now() - started
       });
     } catch (error) {
-      if (error instanceof SecureQueryError) {
+      if (error instanceof SecureQueryError || error instanceof SqlInspectionError) {
         return res.status(error.status || 500).json({
           code: error.code,
           message: error.message,
@@ -444,7 +455,8 @@ function createApp(dependencies = {}) {
       if (understanding.analysis?.response_intent?.is_data_request === false) {
         return res.status(400).json({ code: 'NOT_A_DATA_REQUEST', message: 'Ask a question about the data.', ...understanding });
       }
-      const generation = suppliedSql ? null : await translateQuestion(question, rules);
+      const generation = suppliedSql ? null : await readDraft(question, req.body, context.value);
+      if (generation?.status === 'NEEDS_SELECTION') return res.json(generation);
       const sql = suppliedSql || generation.sql;
       let decision = await verifyQuery({ policy: effectivePolicy, user, sql, dialect: 'mysql', repairTenant: true });
       if (decision.passed && (!VERIFIED.has(decision.tenantRewrite?.status)

@@ -88,7 +88,7 @@ function policyToInjectedRules(policy) {
   return lines.join('\n');
 }
 
-async function translateQuestion(question, rules = null) {
+async function translateQuestion(question, rules = null, businessContext) {
   const url = process.env.NL_SERVICE_URL || DEFAULT_NL_SERVICE_URL;
   let response;
   try {
@@ -97,7 +97,7 @@ async function translateQuestion(question, rules = null) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         user_query: question,
-        injected_rules: rules
+        business_context: businessContext, injected_rules: rules
       }),
       signal: AbortSignal.timeout(Number(process.env.NL_SERVICE_TIMEOUT_MS || 120000))
     });
@@ -137,13 +137,13 @@ function writeServiceUrl() {
  * request. The statement then goes through the write permission checks,
  * simulation and approval workflow in writeWorkflow.js.
  */
-async function translateWriteQuestion(question, operation, rules = null) {
+async function translateWriteQuestion(question, operation, rules = null, businessContext) {
   let response;
   try {
     response = await fetch(writeServiceUrl(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ user_query: question, operation, injected_rules: rules }),
+      body: JSON.stringify({ user_query: question, operation, business_context: businessContext, injected_rules: rules }),
       signal: AbortSignal.timeout(Number(process.env.NL_SERVICE_TIMEOUT_MS || 120000))
     });
   } catch (error) {

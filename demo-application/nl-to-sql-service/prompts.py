@@ -22,7 +22,8 @@ def generate_crp_prompt(
     dialect: str = "sqlite",
     value_groundings: str = None,
     join_paths: str = None,
-    exemplars: str = None
+    exemplars: str = None,
+    context_block: str = "",
 ) -> str:
     """
     Constructs the exact string representation for the LLM based on Phase 1-4 rules.
@@ -52,7 +53,7 @@ def generate_crp_prompt(
 
 /* Given the following database schema:
 {schema_context}
-*/{rules_block}{grounding_block}{join_block}{exemplars_block}
+*/{rules_block}{context_block}{grounding_block}{join_block}{exemplars_block}
 
 /* Answer the following: {user_request} */
 SELECT"""
@@ -75,6 +76,7 @@ def generate_write_prompt(
     injected_rules: str = None,
     dialect: str = "mysql",
     value_groundings: str = None,
+    context_block: str = "",
 ) -> str:
     """
     Prompt for a data modification request (UPDATE / DELETE / INSERT).
@@ -104,7 +106,7 @@ def generate_write_prompt(
 
 /* Given the following database schema:
 {schema_context}
-*/{rules_block}{grounding_block}
+*/{rules_block}{context_block}{grounding_block}
 
 /* Perform the following data change: {user_request} */
 {WRITE_PROMPT_LEADS[operation]}"""

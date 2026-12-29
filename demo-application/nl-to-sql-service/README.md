@@ -35,3 +35,10 @@ Smoke test: `python test_fastapi_endpoints.py`.
   `demo-application/start-all.bat`.
 - Copied from `NL TO SQL prototype` (left untouched). `profiler.py` was absent in the prototype and was reconstructed.
 - Few-shot exemplars need `SPIDER_TRAIN_PATH`; they are silently disabled otherwise.
+
+### SQL generation context
+
+In the sample pipeline, paste or upload a JSON object in D — Business context, for example
+{"glossary":{"OT":"Order total"},"currency":"LKR"}. Generate SQL and continue to see the submitted context beside the draft. Clear D before switching users. The form reuses its contents until changed or reset. Avoid secrets because generation requests and prompts appear in logs and go to the model.
+
+The gateway accepts optional businessContext and forwards it as business_context to the SQL service. Read, correction and write prompts include this data separately from authorization rules, plus the server date and UTC offset. No tenant lookup or stored glossary is used.
