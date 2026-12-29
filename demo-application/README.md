@@ -203,11 +203,34 @@ requested during matching. The editor still requires Validate & execute.
 
 These fixed drafts bypass model prompts including sections C and D. The policy
 and user in A and B still apply. Unrecognized questions follow the normal pipeline.
-Only visible names can match, so masking may prevent matches. The demo stops
-above 1,000 authorized directory rows or 12 matches instead of choosing from
-incomplete results. Very short names (under four characters) require exact spelling.
-No directory data is cached. The bundled 14-table SQLite dataset is not the
+Only visible names can match, so masking may prevent matches. For department,
+team and company location lookups try “Code of department Finance”, “Department of
+team Falcon” or “City of location Colombo”. Conventional tenant-owned customer,
+supplier and product layouts require matching columns in the active server schema
+allowlist, policy and tenant rules. These tables are absent from the bundled HRMS.
+
+### Database-side directory search
+
+Restart the Node gateway after updating the backend. The existing record picker
+requires no frontend changes. The first query uses equality on first/last names or
+the complete label. If empty and the search is at least four characters long,
+a second query uses prefix and ordered character patterns plus MySQL SOUNDEX
+for single English words. The gateway ranks visible rows by spelling distance,
+prefix and phonetic similarity. Suggestions always require confirmation.
+Each search is verified independently. Only the generated parameter slots
+are bound after tenant rewriting. No directory data is cached.
+
+The 10,000-row cap applies to filtered candidates, not directory size. At exactly
+10,000, a separate verified one-row overflow check prevents guessing from an
+incomplete set. Above 12 matches, enter a more complete name. Very short names
+require exact spelling. The bundled 14-table SQLite dataset is not the
 68-table HRMS schema used for this feature.
+
+For a populated MySQL HRMS installation, review shared-database/directory_indexes.sql
+against existing indexes before applying missing ones once in the target schema.
+Indexes are optional. Exact and anchored searches can benefit from these indexes.
+Leading-wildcard patterns and SOUNDEX can still scan the tenant's rows. Use EXPLAIN
+on the target server to confirm plans. Run npm test from backend for regression tests.
 
 ## Main endpoints
 

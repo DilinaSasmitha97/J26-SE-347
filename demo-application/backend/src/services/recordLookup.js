@@ -1,5 +1,5 @@
-const { SecureQueryError } = require('./secureQueryService');
-const { VERIFIED } = require('./tenantIsolationService');
+const { SecureQueryError, schemaAllowlists, databaseName } = require('./secureQueryService');
+const { directoryRows } = require('./directorySearch');
 
 // Only fixed projections and numeric keys from verified rows enter SQL.
 const employees = {
@@ -20,7 +20,49 @@ const projects = {
   fields: { status: 'project_status', 'start date': 'start_date', 'end date': 'actual_end_date', 'project code': 'project_code' }
 };
 
-function parseLookup(question) {
+const directories = {
+  employee: employees, project: projects,
+  department: {
+    table: 'departments', key: 'department_id', name: 'department_name',
+    details: { department_code: 'Code', department_type: 'Type' },
+    fields: { code: 'department_code', type: 'department_type', 'location id': 'location_id', 'established date': 'established_date' }
+  },
+  team: {
+    table: 'teams', key: 'team_id', name: 'team_name',
+    details: { team_code: 'Code', department_id: 'Department' },
+    fields: { code: 'team_code', department: 'department_id', 'formed date': 'formed_date' }
+  },
+  location: {
+    table: 'company_locations', key: 'location_id', name: 'location_name',
+    details: { location_code: 'Code', city: 'City' },
+    fields: { code: 'location_code', city: 'city', country: 'country_code', 'opening date': 'opened_date' }
+  }
+};
+
+// Discover conventional catalog layouts from trusted schema metadata only.
+// The question cannot introduce a new table, column or arbitrary projection.
+function catalogSpec(kind, schema) {
+  if (!['customer', 'supplier', 'product'].includes(kind)) return null;
+  const table = kind + 's';
+  const columns = schema?.[table];
+  if (!Array.isArray(columns) || !columns.includes('tenant_id')) return null;
+  const pick = (...keys) => keys.find(key => columns.includes(key));
+  const key = pick(kind + '_id', 'id');
+  const name = pick(kind + '_name', 'name', 'full_name');
+  if (!key || !name) return null;
+  const code = pick(kind + '_code', 'code', 'sku');
+  const options = { code, status: pick(kind + '_status', 'status') };
+  if (kind === 'product') options.price = pick('unit_price', 'price');
+  else {
+    options.email = pick('work_email', 'email');
+    options['phone number'] = pick('work_phone', 'phone_number', 'phone');
+    options.phone = options['phone number'];
+  }
+  const fields = Object.fromEntries(Object.entries(options).filter(([, value]) => value));
+  return { table, key, name, details: code ? { [code]: 'Code' } : {}, fields };
+}
+
+function parseLookup(question, schema = schemaAllowlists[databaseName()]) {
   let text = question.trim().replace(/[?!.]+$/, '').replace(/\s+/g, ' ')
     .replace(/^(?:can|could|would) you /i, '')
     .replace(/^(?:please )?(?:(?:give|show|tell|get|find)(?: me)?|what is|what['’]s|look up) (?:the )?/i, '');
@@ -34,9 +76,14 @@ function parseLookup(question) {
   if (!pair) return null;
   let name = pair[pair === reversed ? 2 : 1].replace(/^(?:the )?(?:mr|mrs|ms|miss|dr|prof)\.? /i, '').trim();
   const field = pair[pair === reversed ? 1 : 2].toLowerCase();
-  const spec = /^project /i.test(name) ? projects : employees;
-  name = name.replace(/^(?:project|employee) /i, '').replace(/^["“]|["”]$/g, '');
-  if (!Object.hasOwn(spec.fields, field) || !/^[\p{L}\p{M}][\p{L}\p{M} '\u2019-]{0,79}$/u.test(name)
+  const kind = name.split(' ')[0].toLowerCase();
+  const directory = Object.hasOwn(directories, kind) ? directories[kind] : catalogSpec(kind, schema);
+  if (!directory && /^(customer|supplier|product) /i.test(name)) return null;
+  const explicit = directory && name.includes(' ');
+  const spec = explicit ? directory : employees;
+  name = (explicit ? name.slice(kind.length + 1) : name).replace(/^["“]|["”]$/g, '');
+  if (!Object.hasOwn(spec.fields, field) || !/^[\p{L}\p{M}][\p{L}\p{M}0-9 '\u2019-]{0,79}$/u.test(name)
+      || (spec === employees && /[0-9]/.test(name))
       || /^(my|our|all|every|each|me|him|her|the|employees|staff|everyone)\b/i.test(name)) return null;
   return { spec, name, field, column: spec.fields[field] };
 }
@@ -62,23 +109,43 @@ function distance(a, b) {
   return prev[b.length];
 }
 
+// English Soundex is only a suggestion signal, never proof of identity.
+function phonetic(word) {
+  const code = c => ['bfpv','cgjkqsxz','dt','l','mn','r'].findIndex(group => group.includes(c)) + 1;
+  let result = word[0], previous = code(word[0]);
+  for (const c of word.slice(1)) {
+    if (c === 'h' || c === 'w') continue;
+    const next = code(c);
+    if (next && next !== previous) result += next;
+    previous = next;
+  }
+  return result.padEnd(4, '0');
+}
+
 function score(name, label) {
   const target = normalize(name);
   const full = normalize(label);
   const parts = target.includes(' ') ? [full] : full.split(/\s+/);
   const limit = target.length < 4 ? 0 : target.length < 8 ? 1 : 2;
-  return Math.min(...parts.map(part => Math.abs(part.length-target.length) > limit
-    ? Infinity : distance(target, part)).filter(n => n <= limit));
+  return Math.min(...parts.map(part => {
+    const gap = Math.abs(part.length - target.length);
+    const edits = gap <= limit ? distance(target, part) : Infinity;
+    if (edits <= limit) return edits;
+    if (target.length >= 4 && part.startsWith(target)) return 3;
+    if (gap <= 2 && /^[a-z]{4,}$/.test(target) && /^[a-z]+$/.test(part)
+        && phonetic(target) === phonetic(part)) return 4;
+    return Infinity;
+  }));
 }
 
 function draft({ spec, column }, id) {
   const identity = 'e.full_name, e.employee_id, e.department_id';
-  if (['WORK_PHONE', 'PERSONAL_MOBILE', 'HOME_PHONE'].includes(column)) {
+  if (spec === employees && ['WORK_PHONE', 'PERSONAL_MOBILE', 'HOME_PHONE'].includes(column)) {
     return 'SELECT ' + identity + ', c.contact_type, c.contact_value FROM employees e ' +
       'JOIN employee_contacts c ON c.employee_id = e.employee_id AND c.tenant_id = e.tenant_id ' +
       "WHERE e.employee_id = " + id + " AND c.contact_type = '" + column + "'";
   }
-  if (column === 'position_id') return 'SELECT ' + identity + ', p.position_title FROM employees e ' +
+  if (spec === employees && column === 'position_id') return 'SELECT ' + identity + ', p.position_title FROM employees e ' +
     'JOIN job_positions p ON p.position_id = e.position_id AND p.tenant_id = e.tenant_id WHERE e.employee_id = ' + id;
   const fields = new Set([spec.name, spec.key, ...Object.keys(spec.details), column]);
   return 'SELECT ' + [...fields].join(', ') + ' FROM ' + spec.table + ' WHERE ' + spec.key + ' = ' + id;
@@ -93,24 +160,13 @@ async function resolveLookup({ question, selectedId, policy, user, verify, execu
   }
   const { spec, name, field, column } = lookup;
   const details = Object.keys(spec.details).filter(key => key !== column);
-  const fields = [spec.key, spec.name, ...details];
   const descriptive = spec === employees && details.length === 2 &&
     ['departments', 'job_positions'].every(table => policy.allowedTables.includes(table));
-  const sql = descriptive
-    ? 'SELECT e.employee_id, e.full_name, d.department_name, p.position_title FROM employees e ' +
-      'LEFT JOIN departments d ON e.department_id = d.department_id AND e.tenant_id = d.tenant_id ' +
-      'LEFT JOIN job_positions p ON e.position_id = p.position_id AND e.tenant_id = p.tenant_id ' +
-      'ORDER BY e.employee_id LIMIT 1001'
-    : 'SELECT ' + fields.join(', ') + ' FROM ' + spec.table + ' ORDER BY ' + spec.key + ' LIMIT 1001';
-  const check = await verify({ sql, policy, user, dialect: 'mysql', repairTenant: true });
-  if (!check.passed || !VERIFIED.has(check.tenantRewrite?.status) || check.tenantRewrite.finalVerification !== 'PASS'
-      || !check.finalSql || !check.execution?.sql || !Array.isArray(check.execution.parameters) || !check.execution.parameters.length)
-    fail('Directory lookup could not be authorized. Check the policy and tenant filters.', 403);
-  const result = await execute(check.execution.sql, policy, user, { parameters: check.execution.parameters, maxRows: 1000 });
-  if (result.truncated || result.rows.length > 1000 || result.rowCount > 1000)
-    fail('The authorized directory exceeds 1,000 records. Use a record ID instead.');
+  const search = { spec, name, details, descriptive, user, policy, verify, execute };
+  let rows = await directoryRows(search, false);
+  if (!rows.length && normalize(name).length >= 4) rows = await directoryRows(search, true);
   const candidates = [];
-  for (const [key, label, ...values] of result.rows) {
+  for (const [key, label, ...values] of rows) {
     const id = Number(key);
     if (!Number.isSafeInteger(id) || id <= 0 || typeof label !== 'string') continue;
     const rank = score(name, label);
