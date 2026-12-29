@@ -200,6 +200,49 @@ class TenantIsolationTests(unittest.TestCase):
         _, rows = self.repaired("SELECT first_name FROM employees WHERE department_id=10", rules)
         self.assertEqual(rows, [("Alice",)])
 
+    def test_row_filter_block_names_the_exact_condition_to_add(self):
+        rules = [{"table": "employees", "column": "department_id", "value": 10}]
+        sql = ("SELECT DATE_FORMAT(hire_date, '%Y-%m') AS month, COUNT(id) AS headcount FROM employees "
+               "WHERE tenant_id = 101 GROUP BY DATE_FORMAT(hire_date, '%Y-%m') ORDER BY month")
+        result = isolate_sql(sql, 101, rules)
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIsNone(result["finalSql"])
+        self.assertIn("Add employees.department_id = 10 to the WHERE clause.", result["message"])
+        [item] = result["requiredRowFilters"]
+        self.assertEqual((item["problem"], item["condition"]), ("MISSING", "employees.department_id = 10"))
+
+    def test_row_filter_block_explains_conflicts_and_or_conditions(self):
+        rules = [{"table": "employees", "column": "department_id", "value": 10}]
+        conflict = isolate_sql("SELECT first_name FROM employees WHERE department_id=20", 101, rules)
+        self.assertEqual(conflict["requiredRowFilters"][0]["problem"], "CONFLICT")
+        self.assertIn("filters employees.department_id = 20", conflict["message"])
+        self.assertIn("only allows employees.department_id = 10", conflict["message"])
+        inside_or = isolate_sql("SELECT first_name FROM employees WHERE department_id=10 OR city='Colombo'", 101, rules)
+        self.assertEqual(inside_or["requiredRowFilters"][0]["problem"], "NOT_MANDATORY")
+        self.assertIn("not inside OR", inside_or["message"])
+
+    def test_row_filter_block_lists_every_missing_filter_with_aliases_and_quoted_text(self):
+        rules = [{"table": "employees", "column": "department_id", "value": 10},
+                 {"table": "employees", "column": "city", "value": "O'Hara"}]
+        result = isolate_sql("SELECT e.id, s.id FROM employees e JOIN employees s ON s.id = e.supervisor_id", 101, rules)
+        conditions = [item["condition"] for item in result["requiredRowFilters"]]
+        self.assertEqual(conditions, ["e.department_id = 10", "s.department_id = 10", "e.city = 'O''Hara'", "s.city = 'O''Hara'"])
+        self.assertIn("Required policy row filters", result["message"])
+
+    def test_left_joined_row_filter_hint_allows_the_on_condition(self):
+        rules = [{"table": "departments", "column": "name", "value": "Local"}]
+        result = isolate_sql("SELECT e.first_name, d.name FROM employees e LEFT JOIN departments d ON d.id = e.department_id",
+                             101, rules)
+        self.assertEqual(result["requiredRowFilters"][0]["placement"], "JOIN_ON_OR_WHERE")
+        self.assertIn("ON condition of its LEFT JOIN", result["message"])
+
+    def test_adding_the_named_condition_passes_verification(self):
+        rules = [{"table": "employees", "column": "department_id", "value": 10}]
+        blocked = isolate_sql("SELECT first_name FROM employees WHERE tenant_id = 101", 101, rules)
+        fixed_sql = "SELECT first_name FROM employees WHERE tenant_id = 101 AND " + blocked["requiredRowFilters"][0]["condition"]
+        _, rows = self.repaired(fixed_sql, rules)
+        self.assertEqual(rows, [("Alice",)])
+
     def test_additional_row_rule_required_per_self_join_alias(self):
         sql = "SELECT e.id,s.id FROM employees e JOIN employees s ON s.id=e.supervisor_id WHERE e.department_id=10"
         result = isolate_sql(sql, 101, [{"table": "employees", "column": "department_id", "value": 10}])

@@ -29,7 +29,7 @@ import strategies
 import summarization
 from data_presentation.views import llm_summary_enabled
 from profiler import log_step
-from result_profiler import coerce_measures, extract_ordinal_series, profile_results
+from result_profiler import coerce_measures, extract_ordinal_series, parse_date, profile_results
 from schemas import PredictionStrategy, ReadinessVerdict
 
 from .analysis import build_analysis
@@ -59,6 +59,14 @@ def _series(rows, profile, target):
     return [], [], set()
 
 
+def _oldest_first(rows, temporal_column) -> bool:
+    """True when the rows arrived in ascending time order (as the SQL ordered them)."""
+    if not temporal_column:
+        return False
+    dates = [d for d in (parse_date(row.get(temporal_column)) for row in rows) if d is not None]
+    return len(dates) >= 2 and dates[0] < dates[-1]
+
+
 def run_prediction(result, intent: Optional[str], prediction_needed: bool, question: str = "",
                    confidence: float = 0.95) -> dict:
     mode = prediction_mode(intent, prediction_needed)
@@ -85,7 +93,9 @@ def run_prediction(result, intent: Optional[str], prediction_needed: bool, quest
         readiness = prediction_mod.assess_readiness(
             profile, rows, target,
             input_info={"truncated": adapted.truncated, "row_count": adapted.row_count,
-                        "rows_received": adapted.rows_received},
+                        "rows_received": adapted.rows_received,
+                        "query_limit": adapted.query_limit if adapted.query_limit_reached else None,
+                        "oldest_first": _oldest_first(adapted.rows, profile.temporal_column)},
         )
         if not rows:
             # An empty result has no time axis, but "not temporal" hides the real

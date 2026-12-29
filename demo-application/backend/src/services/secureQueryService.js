@@ -192,11 +192,10 @@ function sqliteFallbackEnabled() {
   return process.env.SQLITE_FALLBACK !== 'false';
 }
 
-function executeSqliteRead(sql, parameters = []) {
+function executeSqliteRead(sql, parameters = [], maxRows = Number(process.env.QUERY_MAX_ROWS || 100)) {
   const { DatabaseSync } = require('node:sqlite');
   const dbPath = process.env.SQLITE_DATABASE_PATH
     || path.resolve(__dirname, '..', '..', '..', 'shared-database', 'multitenant_hr.db');
-  const maxRows = Number(process.env.QUERY_MAX_ROWS || 100);
   const started = process.hrtime.bigint();
   const database = new DatabaseSync(dbPath, { readOnly: true });
   try {
@@ -230,15 +229,18 @@ async function executeAndMask(sql, policy, user, options = {}) {
       { violations: serializeValidation(validation).violations }
     );
   }
+  // The gateway may pass a larger, bounded cap for aggregated forecast history.
+  const maxRows = Number.isInteger(options.maxRows) && options.maxRows > 0
+    ? options.maxRows : Number(process.env.QUERY_MAX_ROWS || 100);
   const executor = createQueryExecutor(options.pool || getPool(), {
-    maxRows: Number(process.env.QUERY_MAX_ROWS || 100),
+    maxRows,
     timeoutMs: Number(process.env.QUERY_TIMEOUT_MS || 5000)
   });
 
   let result;
   const preferSqlite = process.env.DB_TYPE === 'sqlite';
   if (preferSqlite) {
-    result = executeSqliteRead(sql, parameters);
+    result = executeSqliteRead(sql, parameters, maxRows);
   } else {
     try {
       result = await executor.run(sql, parameters);
@@ -251,7 +253,7 @@ async function executeAndMask(sql, policy, user, options = {}) {
         'ER_BAD_DB_ERROR'
       ].includes(error.code);
       if (sqliteFallbackEnabled() && connectionFailure && !options.pool) {
-        result = executeSqliteRead(sql, parameters);
+        result = executeSqliteRead(sql, parameters, maxRows);
         result.fallbackReason = `MySQL unavailable: ${error.message}`;
       } else {
         throw new SecureQueryError(

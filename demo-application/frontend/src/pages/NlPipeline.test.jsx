@@ -5,7 +5,7 @@ import NlPipeline from './NlPipeline.jsx';
 
 vi.mock('vega-embed', () => ({ default: vi.fn(async () => ({ view: { finalize: vi.fn() } })) }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); window.localStorage.clear(); });
 const user = { userId: 'user-101-manager', role: 'MANAGER', tenantId: 101 };
 const policy = { allowedTables: ['employees'], deniedColumns: [] };
 const sql = 'SELECT COUNT(*) AS headcount FROM employees WHERE tenant_id = 101 AND department_id = 1';
@@ -13,6 +13,9 @@ const CLASSIFY = '/api/classify-intent';
 const GENERATE = '/api/generate-sql';
 const PRESENT = '/api/present-result';
 const PREDICT = '/api/predict-result';
+const ANSWER = '/api/answer-result';
+const answered = { status: 'SUCCESS', answered: true, skipped_reason: null, message: '', answer: 'There are 7 employees in your department.',
+  row_count: 1, verification: { passed: true, numbers_in_answer: 1, unverified_values: [] }, model: 'test' };
 const predicted = { status: 'SUCCESS', mode: 'FORECAST', intent: 'TREND_ANALYSIS', horizon: { value: 3, unit: 'MONTH', source: 'EXPLICIT' },
   strategy: { strategy: 'TEMPORAL_FORECAST', rationale: 'A measure tracked over time extends into future periods.' },
   readiness: { verdict: 'READY', reason: 'Ready.', warnings: [], checks: [] }, model: { model: 'HOLT', reason: 'Trend present.' },
@@ -37,6 +40,7 @@ function fakeFetch(classify = (body) => reply(classified(body.nl_query))) {
     if (url === CLASSIFY) return classify(body, options);
     if (url === PRESENT) return reply(rendered);
     if (url === PREDICT) return reply(predicted);
+    if (url === ANSWER) return reply(answered);
     return reply(url === GENERATE
       ? { sql, question: 'How many employees?', user, effectivePolicy: policy, generation: { metadata: {}, injectedRules: body.rules } }
       : { status: 'COMPLETED', question: 'How many employees?', user, effectivePolicy: policy, resultId: 'result-1',
@@ -423,4 +427,104 @@ it('expands a JSON card to a full-screen editor that edits the same content', as
   fireEvent.click(expand);
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+it('AI answer is on by default and answers from the stored result only', async () => {
+  const fetch = fakeFetch(); vi.stubGlobal('fetch', fetch);
+  render(<NlPipeline />); await generate();
+  expect(screen.getByRole('switch', { name: 'AI answer' }).checked).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
+  const card = await screen.findByLabelText('AI answer', { selector: 'section' }, WAIT);
+  await waitFor(() => expect(card.textContent).toContain('There are 7 employees in your department.'), WAIT);
+  expect(card.textContent).toContain('numbers match the data');
+  expect(bodiesFor(fetch, ANSWER)).toEqual([{ resultId: 'result-1', user, policy, rules: null }]);
+  // The rows are still shown in the classified formats.
+  const results = await screen.findByLabelText('Results', {}, WAIT);
+  await waitFor(() => expect(within(results).getAllByRole('tab').length).toBe(2), WAIT);
+});
+
+it('turning the AI answer off skips the request, hides the card and is remembered', async () => {
+  const fetch = fakeFetch(); vi.stubGlobal('fetch', fetch);
+  const { unmount } = render(<NlPipeline />); await generate();
+  fireEvent.click(screen.getByRole('switch', { name: 'AI answer' }));
+  expect(screen.getByRole('switch', { name: 'AI answer' }).checked).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
+  const results = await screen.findByLabelText('Results', {}, WAIT);
+  await waitFor(() => expect(within(results).getAllByRole('tab').length).toBe(2), WAIT);
+  expect(bodiesFor(fetch, ANSWER)).toEqual([]);
+  expect(screen.queryByLabelText('AI answer', { selector: 'section' })).toBeNull();
+  unmount();
+  render(<NlPipeline />);
+  expect(screen.getByRole('switch', { name: 'AI answer' }).checked).toBe(false);
+});
+
+it('turning the AI answer on after execution answers the current result', async () => {
+  window.localStorage.setItem('nlsql.aiAnswer', 'off');
+  const fetch = fakeFetch(); vi.stubGlobal('fetch', fetch);
+  render(<NlPipeline />); await generate();
+  fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
+  await screen.findByLabelText('Results', {}, WAIT);
+  expect(bodiesFor(fetch, ANSWER)).toEqual([]);
+  fireEvent.click(screen.getByRole('switch', { name: 'AI answer' }));
+  const card = await screen.findByLabelText('AI answer', { selector: 'section' }, WAIT);
+  await waitFor(() => expect(card.textContent).toContain('There are 7 employees'), WAIT);
+  expect(bodiesFor(fetch, ANSWER)).toHaveLength(1);
+});
+
+it('a large result explains that the AI answer was not used', async () => {
+  const fetch = fakeFetch();
+  const base = fetch.getMockImplementation();
+  fetch.mockImplementation((url, options) => url === ANSWER
+    ? Promise.resolve(reply({ status: 'SUCCESS', answered: false, skipped_reason: 'TOO_MANY_ROWS', answer: null,
+      message: 'The result has 250 rows; AI answers are written for up to 100 rows.' }))
+    : base(url, options));
+  vi.stubGlobal('fetch', fetch);
+  render(<NlPipeline />); await generate();
+  fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
+  const card = await screen.findByLabelText('AI answer', { selector: 'section' }, WAIT);
+  await waitFor(() => expect(card.textContent).toContain('The result has 250 rows'), WAIT);
+  expect(card.textContent).toContain('Not used');
+});
+
+async function generateForecast() {
+  fireEvent.change(screen.getByLabelText('User policy'), { target: { value: JSON.stringify(policy) } });
+  fireEvent.change(screen.getByLabelText('Authenticated user'), { target: { value: JSON.stringify(user) } });
+  await classify('Predict employee headcount for the next six months');
+  fireEvent.click(continueButton());
+  await waitFor(() => expect(screen.getByLabelText('Generated SQL').value).toBe(sql));
+}
+
+it('a forecast question asks the gateway for the forecast-history row limit', async () => {
+  const fetch = fakeFetch((body) => reply(classified(body.nl_query, 'TREND_ANALYSIS', ['table', 'line_chart'], true)));
+  vi.stubGlobal('fetch', fetch);
+  render(<NlPipeline />); await generateForecast();
+  fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
+  await screen.findByLabelText('Prediction', {}, WAIT);
+  expect(bodiesFor(fetch, '/api/secure-query')).toEqual([{ sql, question: 'How many employees?',
+    user, policy, rules: null, execute: true, purpose: 'prediction' }]);
+});
+
+it('a non-forecast question does not send a purpose', async () => {
+  const fetch = fakeFetch(); vi.stubGlobal('fetch', fetch);
+  render(<NlPipeline />); await generate();
+  fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
+  await screen.findByLabelText('Results', {}, WAIT);
+  expect(bodiesFor(fetch, '/api/secure-query')[0]).not.toHaveProperty('purpose');
+});
+
+it('a forecast question warns when the SQL has a LIMIT, and the warning clears when it is removed', async () => {
+  vi.stubGlobal('fetch', fakeFetch((body) => reply(classified(body.nl_query, 'TREND_ANALYSIS', ['table', 'line_chart'], true))));
+  render(<NlPipeline />); await generateForecast();
+  expect(screen.queryByText(/the SQL has a LIMIT/)).toBeNull();
+  fireEvent.change(screen.getByLabelText('Generated SQL'), { target: { value: `${sql} ORDER BY 1 LIMIT 100` } });
+  expect(screen.getByText(/the SQL has a LIMIT/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Generated SQL'), { target: { value: `${sql} ORDER BY 1` } });
+  expect(screen.queryByText(/the SQL has a LIMIT/)).toBeNull();
+});
+
+it('a non-forecast question shows no LIMIT warning', async () => {
+  vi.stubGlobal('fetch', fakeFetch());
+  render(<NlPipeline />); await generate();
+  fireEvent.change(screen.getByLabelText('Generated SQL'), { target: { value: `${sql} LIMIT 100` } });
+  expect(screen.queryByText(/the SQL has a LIMIT/)).toBeNull();
 });

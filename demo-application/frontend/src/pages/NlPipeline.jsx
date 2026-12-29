@@ -4,6 +4,7 @@ import { Icon } from '../App.jsx';
 import PresentationResult from '../components/PresentationResult.jsx';
 import DataPresentation from '../components/DataPresentation.jsx';
 import PredictionCard from '../components/PredictionCard.jsx';
+import AiAnswerCard, { AiAnswerToggle } from '../components/AiAnswerCard.jsx';
 import IntentClassificationCard, { INTENT_LABELS, PRESENTATION_TYPE_LABELS } from '../components/IntentClassificationCard.jsx';
 import TenantIsolationCard from '../components/TenantIsolationCard.jsx';
 import AstTraceDialog from '../components/AstTraceDialog.jsx';
@@ -16,6 +17,17 @@ const GENERATE_SQL_URL = '/api/generate-sql';
 const CLASSIFY_INTENT_URL = '/api/classify-intent';
 const PRESENT_RESULT_URL = '/api/present-result';
 const PREDICT_RESULT_URL = '/api/predict-result';
+// AI answer: a plain-language answer written from small masked results.
+const ANSWER_RESULT_URL = '/api/answer-result';
+const ANSWER_TIMEOUT_MS = 40000;
+const AI_ANSWER_STORAGE_KEY = 'nlsql.aiAnswer';
+// The switch is a per-browser convenience; storage may be unavailable.
+const readAiAnswerSetting = () => {
+  try { return window.localStorage.getItem(AI_ANSWER_STORAGE_KEY) !== 'off'; } catch { return true; }
+};
+const saveAiAnswerSetting = (on) => {
+  try { window.localStorage.setItem(AI_ANSWER_STORAGE_KEY, on ? 'on' : 'off'); } catch { /* not persisted */ }
+};
 // Data modification workflow: intent -> permission + simulation -> confirm -> approval.
 const WRITE_INTENT_URL = '/api/write/intent';
 const WRITE_SIMULATE_URL = '/api/write/simulate';
@@ -38,6 +50,8 @@ const PREDICT_TIMEOUT_MS = 70000; // model fitting + verified AI summary
 const wantsPrediction = (classification) => Boolean(classification
   && (classification.prediction_needed || classification.intent === 'ANOMALY_DETECTION'));
 const KNOWN_STATEMENTS = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'];
+// Advisory only: the gateway reports whether the SQL's LIMIT actually cut the result.
+const SQL_LIMIT = /\bLIMIT\s+\d/i;
 
 const SAMPLE_QUESTION = 'Show the first name, last name and work email of employees in my department';
 
@@ -533,6 +547,10 @@ export default function NlPipeline() {
   const displaySeq = useRef(0);
   const [prediction, setPrediction] = useState(NO_DISPLAY); // prediction layer
   const predictionSeq = useRef(0);
+  const [aiAnswerOn, setAiAnswerOn] = useState(readAiAnswerSetting);
+  const [aiAnswer, setAiAnswer] = useState(NO_DISPLAY);    // AI answer for the stored result
+  const aiAnswerSeq = useRef(0);
+  const storedResult = useRef(null); // { resultId, context } of the latest executed query
   const [verifiedPolicy, setVerifiedPolicy] = useState(null);
   // Data modification workflow state.
   const [writeIntent, setWriteIntent] = useState(null); // { question, result }
@@ -548,6 +566,7 @@ export default function NlPipeline() {
     setVerifyState('idle'); setInspect(null); setVerify(null); setSqlSafety(null); setExecution(null); setVerifiedPolicy(null); setPresentation(null);
     displaySeq.current += 1; setDisplay(NO_DISPLAY);
     predictionSeq.current += 1; setPrediction(NO_DISPLAY);
+    aiAnswerSeq.current += 1; setAiAnswer(NO_DISPLAY); storedResult.current = null;
   };
 
   const invalidateDraft = () => {
@@ -784,6 +803,43 @@ export default function NlPipeline() {
     res.data.views.map(({ type, available, reason, notes }) => ({ type, available, reason, notes })));
   };
 
+  // ---- AI answer: plain-language answer from the same stored result --------
+  // Only the resultId is sent; the gateway reads the masked rows it stored and
+  // skips results over its row limit without contacting the AI.
+  const answerResult = async (request) => {
+    const seq = ++aiAnswerSeq.current;
+    setAiAnswer({ status: 'loading', data: null, error: null, request });
+    const { resultId, context } = request;
+    log('AI ANSWER', 'info', 'Writing a plain-language answer from the masked result.');
+    const res = await postJson(ANSWER_RESULT_URL, { resultId, ...context }, ANSWER_TIMEOUT_MS);
+    if (seq !== aiAnswerSeq.current) return;
+    if (!res.ok || typeof res.data?.answered !== 'boolean') {
+      const message = describeError(res, ANSWER_TIMEOUT_MS);
+      setAiAnswer({ status: 'error', data: null, error: message, request });
+      log('AI ANSWER', 'error', `AI answer failed after ${res.ms} ms: ${message}`, res.data || undefined);
+      return;
+    }
+    setAiAnswer({ status: 'ready', data: res.data, error: null, request });
+    if (res.data.answered) {
+      log('AI ANSWER', res.data.verification?.passed === false ? 'warn' : 'success',
+        `AI answer ready in ${res.ms} ms.` + (res.data.verification?.passed === false
+          ? ` Numbers not found in the data: ${res.data.verification.unverified_values.join(', ')}.` : ''));
+    } else {
+      log('AI ANSWER', 'info', `AI answer not used: ${res.data.message || res.data.skipped_reason}`);
+    }
+  };
+
+  const changeAiAnswer = (on) => {
+    setAiAnswerOn(on);
+    saveAiAnswerSetting(on);
+    if (!on) {
+      aiAnswerSeq.current += 1; setAiAnswer(NO_DISPLAY);
+      log('AI ANSWER', 'info', 'AI answer turned off. Results are shown as rows only.');
+    } else if (storedResult.current) {
+      answerResult(storedResult.current);
+    }
+  };
+
   // ---- Write steps 3-5: permission check and rolled-back simulation --------
   const currentContext = () => {
     const policy = parseObject('User policy', policyText);
@@ -902,11 +958,15 @@ export default function NlPipeline() {
     }
     setVerifyState('loading');
     log('STEP 2', 'info', 'Sending the edited SQL and pasted context for fresh validation, policy checks, read-only execution and PII masking.');
+    // A forecast needs the whole history; the gateway grants a larger row cap
+    // only when the verified SQL returns aggregated rows.
+    const forForecast = wantsPrediction(generated.classification);
     const response = await postJson(SECURE_QUERY_URL, {
       sql: sql.trim(),
       question: generated.question,
       ...context,
-      execute: true
+      execute: true,
+      ...(forForecast ? { purpose: 'prediction' } : {})
     }, PIPELINE_TIMEOUT_MS);
 
     if (!response.ok || !response.data?.decision) {
@@ -932,13 +992,23 @@ export default function NlPipeline() {
       `${check.label}: ${check.passed ? 'PASS' : 'FAIL'} - ${check.message}`, check.reason ? { reason: check.reason } : undefined));
     if (pipeline.status === 'COMPLETED') {
       setExecution({ result: pipeline.result });
+      if (pipeline.rowLimit?.forecastHistory) {
+        log('EXECUTION', 'info', `Forecast history: aggregated rows, so up to ${pipeline.rowLimit.maxRows} rows were allowed instead of the standard limit.`);
+      } else if (forForecast && pipeline.rowLimit?.reason) {
+        log('EXECUTION', 'warn', pipeline.rowLimit.reason);
+      }
+      if (forForecast && pipeline.result?.queryLimit?.reached) {
+        log('EXECUTION', 'warn', `The SQL's LIMIT ${pipeline.result.queryLimit.limit} was reached, so the history may be cut. Remove the LIMIT if the forecast is refused.`);
+      }
       setPresentation({ envelope: pipeline.presentation, status: pipeline.presentationStatus, error: pipeline.presentationError, resultId: pipeline.resultId, context, question: pipeline.question });
       if (pipeline.presentationStatus === 'READY') log('PREDICTION', 'success', 'Prediction analysis completed using masked results.');
       // The stored result belongs to the identity and policy it was executed
       // with, so presentation and prediction must ask with that same context.
       const stored = { resultId: pipeline.resultId, context, classification: generated.classification };
       if (pipeline.resultId) {
+        storedResult.current = stored;
         presentResult(stored);
+        if (aiAnswerOn) answerResult(stored);
         if (wantsPrediction(generated.classification)) predictResult(stored);
       } else {
         log('PRESENTATION', 'warn', 'The gateway kept no result to present; the masked rows are shown below.');
@@ -1095,6 +1165,11 @@ export default function NlPipeline() {
                   {sql.trim() !== generated.sql.trim() && (
                     <p className="pl-muted">SQL edited. Your changes will be validated before execution.</p>
                   )}
+                  {!writeMode && wantsPrediction(generated.classification) && SQL_LIMIT.test(sql) && (
+                    <p className="pl-hint" role="note">This is a forecast question, and the SQL has a LIMIT. On an oldest-first series a LIMIT
+                      keeps the earliest periods and drops the latest ones, so the forecast will be refused. Remove the LIMIT to forecast
+                      from the full history.</p>
+                  )}
                 </>
               )}
               {writeMode ? (
@@ -1113,9 +1188,12 @@ export default function NlPipeline() {
               ) : (
                 <div className="pl-actions">
                   <span className="pl-muted">Validate SQL, repair supported tenant restrictions, verify the final query and return masked results.</span>
-                  <button className="verify-button" type="button" onClick={verifySql} disabled={busy || !generated || !sql.trim()}>
-                    <Icon name="shield" size={17} /> {verifyState === 'loading' ? 'Validating & executing…' : 'Validate & execute'}
-                  </button>
+                  <div className="pl-actions-right">
+                    <AiAnswerToggle enabled={aiAnswerOn} onChange={changeAiAnswer} />
+                    <button className="verify-button" type="button" onClick={verifySql} disabled={busy || !generated || !sql.trim()}>
+                      <Icon name="shield" size={17} /> {verifyState === 'loading' ? 'Validating & executing…' : 'Validate & execute'}
+                    </button>
+                  </div>
                 </div>
               )}
               {generated && !writeMode && (
@@ -1130,6 +1208,8 @@ export default function NlPipeline() {
                       <InspectionCard inspect={inspect} policy={verifiedPolicy} />
                       <TenantIsolationCard result={tenantRewrite} loading={verifyState === 'loading'} />
                       <DecisionCard verify={verify} />
+                      {aiAnswerOn && <AiAnswerCard status={aiAnswer.status} data={aiAnswer.data} error={aiAnswer.error}
+                        onRetry={aiAnswer.request ? () => answerResult(aiAnswer.request) : undefined} />}
                       <DataPresentation status={display.status} data={display.data} error={display.error}
                         onRetry={display.request ? () => presentResult(display.request) : undefined} />
                       <PredictionCard status={prediction.status} data={prediction.data} error={prediction.error}

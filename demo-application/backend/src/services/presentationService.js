@@ -157,6 +157,37 @@ async function predictResult(entry, classification) {
   return payload;
 }
 
+// AI answer: a short, human-friendly answer written from the stored masked
+// result. Large or truncated results are never sent; the gateway decides first.
+function aiAnswerEnabled() { return process.env.PRESENTATION_AI_ANSWER_ENABLED !== 'false'; }
+function aiAnswerMaxRows() {
+  const value = Number.parseInt(process.env.PRESENTATION_AI_ANSWER_MAX_ROWS || '100', 10);
+  return Number.isInteger(value) && value > 0 ? value : 100;
+}
+
+function skippedAnswer(reason, message, rowCount) {
+  return { status: 'SUCCESS', answered: false, skipped_reason: reason, message, answer: null,
+    row_count: rowCount, verification: null, model: null };
+}
+
+async function answerResult(entry) {
+  const result = entry.result || {};
+  const rowCount = Number(result.rowCount ?? result.rows?.length ?? 0);
+  const limit = aiAnswerMaxRows();
+  if (!enabled() || !aiAnswerEnabled()) return skippedAnswer('DISABLED', 'AI answers are turned off on the server.', rowCount);
+  if (!entry.question) return skippedAnswer('NO_QUESTION', 'AI answers need the natural-language question.', rowCount);
+  if (result.truncated) return skippedAnswer('TRUNCATED', 'The result was cut at the row limit, so an AI answer could be misleading.', rowCount);
+  if (rowCount > limit || (result.rows?.length || 0) > limit) {
+    return skippedAnswer('TOO_MANY_ROWS', `The result has ${rowCount} rows; AI answers are written for up to ${limit} rows.`, rowCount);
+  }
+  const payload = await call('answer', {
+    member2_result: result,
+    user_query: entry.question
+  }, Number(process.env.PRESENTATION_AI_ANSWER_TIMEOUT_MS || 30000));
+  if (typeof payload.answered !== 'boolean') throw new PresentationError('INVALID_ANSWER', 'Invalid AI answer contract.');
+  return payload;
+}
+
 async function simulateResult(entry, scenarioText, user, policy) {
   return call('simulate', {
     user_query: entry.question, member2_result: entry.result, scenario_text: scenarioText,
@@ -170,4 +201,4 @@ async function presentationHealth() {
   catch { return { status: 'unavailable' }; }
 }
 
-module.exports = { PresentationError, permittedSchema, trustedContext, generationGuidance, analyzeQuestion, presentResult, renderResult, predictResult, predictionEnabled, simulateResult, presentationHealth };
+module.exports = { PresentationError, permittedSchema, trustedContext, generationGuidance, analyzeQuestion, presentResult, renderResult, predictResult, answerResult, aiAnswerMaxRows, predictionEnabled, simulateResult, presentationHealth };

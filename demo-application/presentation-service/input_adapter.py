@@ -39,6 +39,7 @@ still accepted, so existing callers and the synthetic benchmarks keep working.
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Optional
 
 FORMAT_MEMBER2_COLUMNAR = "MEMBER2_COLUMNAR"
 FORMAT_ROW_DICTS = "ROW_DICTS"
@@ -60,6 +61,10 @@ class AdaptedInput:
     masked_columns: dict = field(default_factory=dict)  # name -> piiType
     renamed_columns: dict = field(default_factory=dict) # new name -> original name
     warnings: list = field(default_factory=list)
+    # The SQL's own top-level LIMIT, set by the gateway. `reached` means the
+    # query returned exactly that many rows, so it may have cut the result.
+    query_limit: Optional[int] = None
+    query_limit_reached: bool = False
 
     def to_dict(self) -> dict:
         """Envelope section: what arrived, without repeating the rows."""
@@ -160,6 +165,15 @@ def _adapt_columnar(payload: dict) -> AdaptedInput:
     result.truncated = bool(payload.get("truncated")) or result.row_count > result.rows_received
     if result.truncated:
         result.warnings.append("INPUT_TRUNCATED")
+
+    # The gateway reports the SQL's own LIMIT; a LIMIT can cut a result
+    # without the executor's `truncated` flag ever being set.
+    query_limit = payload.get("queryLimit")
+    if isinstance(query_limit, dict):
+        limit = query_limit.get("limit")
+        if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+            result.query_limit = limit
+            result.query_limit_reached = query_limit.get("reached") is True
 
     # A masked column keeps its (possibly renamed) position, so map by index
     # rather than by name when the names were deduplicated.

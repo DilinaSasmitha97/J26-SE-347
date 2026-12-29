@@ -117,6 +117,30 @@ class ReadinessTests(RulesOnly):
         self.assertEqual(r["readiness"]["verdict"], "TRUNCATED")
         self.assertFalse(r["forecast"]["generated"])
 
+    def test_a_sql_limit_that_cut_an_oldest_first_series_is_refused(self):
+        limited = {**TREND, "queryLimit": {"limit": 24, "reached": True}}
+        r = run_prediction(limited, "TREND_ANALYSIS", True, "Forecast hires")
+        self.assertEqual(r["readiness"]["verdict"], "TRUNCATED")
+        self.assertIn("LIMIT 24", r["readiness"]["reason"])
+        self.assertIn("remove the LIMIT", r["readiness"]["reason"])
+        self.assertFalse(r["forecast"]["generated"])
+
+    def test_a_newest_first_limit_keeps_the_latest_periods_and_forecasts(self):
+        newest_first = {**TREND, "rows": list(reversed(TREND["rows"])), "queryLimit": {"limit": 24, "reached": True}}
+        r = run_prediction(newest_first, "TREND_ANALYSIS", True, "Forecast hires for the last 24 months")
+        self.assertNotEqual(r["readiness"]["verdict"], "TRUNCATED")
+        self.assertTrue(r["forecast"]["generated"])
+
+    def test_a_limit_that_was_not_reached_does_not_block(self):
+        r = run_prediction({**TREND, "queryLimit": {"limit": 100, "reached": False}}, "TREND_ANALYSIS", True, "Forecast hires")
+        self.assertTrue(r["forecast"]["generated"])
+
+    def test_a_long_complete_series_forecasts(self):
+        long = monthly([100 + 2 * i for i in range(169)], start_year=2012)
+        r = run_prediction(long, "TREND_ANALYSIS", True, "Predict hires for the next six months")
+        self.assertTrue(r["readiness"]["is_ready"], r["readiness"]["reason"])
+        self.assertTrue(r["forecast"]["generated"])
+
     def test_no_time_axis_means_no_temporal_forecast(self):
         categories = table(["department", "headcount"], [["HR", 5], ["IT", 9], ["Ops", 4]])
         r = run_prediction(categories, "TREND_ANALYSIS", True, "Forecast headcount")

@@ -23,6 +23,7 @@ const { registerWriteRoutes } = require('./routes/writeRoutes');
 const presentationService = require('./services/presentationService');
 const intentClassificationService = require('./services/intentClassificationService');
 const { createResultStore } = require('./services/resultStore');
+const { executionRowLimit, topLevelLimit } = require('./services/forecastHistory');
 const { enforceTenantIsolation, stopped, VERIFIED } = require('./services/tenantIsolationService');
 
 function createEffectivePolicy(context, policy) {
@@ -261,6 +262,27 @@ function createApp(dependencies = {}) {
     }
   });
 
+  // AI answer. A short, human-friendly answer for the masked result stored for
+  // this user and policy. Results above the row limit are never sent to the AI.
+  app.post('/api/answer-result', async (req, res) => {
+    const context = validateContextRequest(req.body);
+    if (context.error) return res.status(400).json({ code: 'INVALID_REQUEST', message: context.error });
+    const { user, effectivePolicy: policy } = context.value;
+    if (typeof req.body?.resultId !== 'string') {
+      return res.status(400).json({ code: 'INVALID_REQUEST', message: 'Provide the resultId of an executed query.' });
+    }
+    const entry = resultStore.get(req.body.resultId, user, policy);
+    if (!entry) return res.status(404).json({ code: 'RESULT_UNAVAILABLE', message: 'This result expired or is unavailable for the current user and policy. Execute the query again.' });
+    if (typeof presenter.answerResult !== 'function') {
+      return res.status(503).json({ code: 'AI_ANSWER_UNAVAILABLE', message: 'AI answers are not available in this gateway.' });
+    }
+    try {
+      return res.json(await presenter.answerResult(entry));
+    } catch (error) {
+      return res.status(error.status || 502).json({ code: error.code || 'AI_ANSWER_FAILED', message: error.message });
+    }
+  });
+
   // Prediction layer. Forecast (prediction_needed) or anomaly detection
   // (ANOMALY_DETECTION) over the masked result stored for this user and policy.
   app.post('/api/predict-result', async (req, res) => {
@@ -410,6 +432,12 @@ function createApp(dependencies = {}) {
         message: 'Provide SQL or a natural-language question of up to 2000 characters.'
       });
     }
+    // Optional: 'prediction' asks for the forecast-history row cap, which is
+    // granted only when the verified SQL returns aggregated rows.
+    const purpose = req.body?.purpose ?? null;
+    if (purpose !== null && purpose !== 'prediction') {
+      return res.status(400).json({ code: 'INVALID_REQUEST', message: 'purpose must be "prediction" when provided.' });
+    }
 
     try {
       const understanding = suppliedSql ? {} : await presenter.analyzeQuestion(question, user, effectivePolicy);
@@ -448,8 +476,14 @@ function createApp(dependencies = {}) {
       }
 
       try {
-        const result = await runMaskedQuery(decision.execution.sql, effectivePolicy, user,
-          { parameters: decision.execution.parameters });
+        const rowLimit = executionRowLimit(decision.execution.sql, purpose);
+        const executed = await runMaskedQuery(decision.execution.sql, effectivePolicy, user,
+          { parameters: decision.execution.parameters, ...(rowLimit.forecastHistory ? { maxRows: rowLimit.maxRows } : {}) });
+        // The SQL's own LIMIT can cut a result without the executor noticing;
+        // report it so a forecast never starts from an incomplete history.
+        const queryLimit = topLevelLimit(decision.execution.sql);
+        const result = queryLimit === null ? executed
+          : { ...executed, queryLimit: { limit: queryLimit, reached: Number(executed.rowCount) >= queryLimit } };
         // Prediction is off by default; results are shown through /api/present-result.
         const predicting = presenter.predictionEnabled ? presenter.predictionEnabled() : true;
         const presentation = predicting
@@ -461,6 +495,7 @@ function createApp(dependencies = {}) {
           status: 'COMPLETED',
           result,
           resultId,
+          rowLimit,
           ...presentation,
           elapsedMs: Date.now() - started
         });

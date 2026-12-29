@@ -590,11 +590,28 @@ def _assess_readiness(profile, rows: list, value_column: str = None,
         if REFUSE_TRUNCATED_INPUT:
             report.verdict = ReadinessVerdict.TRUNCATED.value
             report.reason = (f"{message}. A forecast from it could start from the wrong "
-                             "level. Ask for a coarser period (for example monthly totals) "
-                             "or a shorter date range so the full result fits.")
+                             "level. Ask for a coarser period (for example monthly instead of "
+                             "daily totals) or a shorter date range so the full result fits.")
             report.checks.append("input_completeness: FAIL (result truncated at row limit)")
             return report
         _warn(report, "INPUT_TRUNCATED", f"{message}; treat the forecast with care.")
+    # --- Gate 0b: the SQL's own LIMIT cut an oldest-first series -----------
+    # The executor never flags this: the database returned everything the SQL
+    # asked for. Oldest-first, the rows that were cut are the latest periods.
+    # Newest-first ("the last 24 months") keeps the latest periods and passes.
+    limit = input_info.get("query_limit")
+    if limit and input_info.get("oldest_first"):
+        message = (f"The SQL's LIMIT {limit} returned exactly {limit} rows, oldest first, so the "
+                   "latest periods are probably missing")
+        if REFUSE_TRUNCATED_INPUT:
+            report.input_truncated = True
+            report.verdict = ReadinessVerdict.TRUNCATED.value
+            report.reason = (f"{message}. A forecast must start from the most recent data: remove "
+                             "the LIMIT from the SQL and run again.")
+            report.checks.append("input_completeness: FAIL (query LIMIT reached on an oldest-first series)")
+            return report
+        _warn(report, "INPUT_TRUNCATED", f"{message}; treat the forecast with care.")
+
     report.checks.append("input_completeness: PASS" if not input_info.get("truncated")
                          else "input_completeness: WARN (truncated, policy allows)")
 

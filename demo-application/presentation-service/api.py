@@ -6,6 +6,7 @@ exposes one consistent surface. Three endpoints:
 
   POST /api/v4/classify-intent  Question-only presentation/prediction classification
   POST /api/v4/render     Data presentation: masked result in the classified formats
+  POST /api/v4/answer     AI answer: plain-language answer for a small masked result
   POST /api/v4/predict    Prediction layer: forecast, readiness, anomalies, verified summary
   POST /api/v4/analyze    Part 1 only - called BEFORE SQL generation
   POST /api/v4/present    Full pipeline - called AFTER Member 2 returns rows
@@ -25,6 +26,7 @@ import input_adapter
 import intent_classification
 from intent_classification.schema import Intent, PresentationType
 import llm
+import natural_answer
 import pipeline
 import prediction_layer
 
@@ -120,6 +122,15 @@ class PredictRequest(BaseModel):
     prediction_needed: StrictBool
 
 
+class AnswerRequest(BaseModel):
+    """Masked result plus the question it answers, for a plain-language answer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    member2_result: Dict[str, Any]
+    user_query: str = Field(min_length=1, max_length=2000)
+
+
 def _ctx(model: Optional[SecurityContext]) -> dict:
     return model.model_dump() if model else {}
 
@@ -186,6 +197,22 @@ def render(request: RenderRequest) -> dict:
         return {"status": "ERROR", "error_code": "INPUT_FORMAT_ERROR", "detail": str(exc)}
     except Exception as exc:  # noqa: BLE001
         return {"status": "ERROR", "error_code": "RENDER_FAILED", "detail": str(exc)}
+
+
+@app.post("/api/v4/answer")
+def answer(request: AnswerRequest) -> dict:
+    """
+    AI answer: a short, human-friendly sentence for a small masked result.
+
+    Results above the row limit, or truncated results, are skipped and never
+    sent to the provider. Numbers in the answer are checked against the data.
+    """
+    try:
+        return natural_answer.write_answer(request.member2_result, request.user_query)
+    except input_adapter.InputFormatError as exc:
+        return {"status": "ERROR", "error_code": "INPUT_FORMAT_ERROR", "detail": str(exc)}
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "ERROR", "error_code": "ANSWER_FAILED", "detail": str(exc)}
 
 
 @app.post("/api/v4/predict")

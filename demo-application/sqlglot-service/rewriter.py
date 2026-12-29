@@ -16,9 +16,9 @@ REGISTRY = json.loads(Path(__file__).with_name("tenant_registry.json").read_text
 
 
 class IsolationError(Exception):
-    def __init__(self, code, message, status="CANNOT_REPAIR"):
+    def __init__(self, code, message, status="CANNOT_REPAIR", details=None):
         super().__init__(message)
-        self.code, self.status = code, status
+        self.code, self.status, self.details = code, status, details
 
 
 def tenant_value(value):
@@ -155,8 +155,36 @@ def validate_rules(rules, sources, expected):
                 raise IsolationError("POLICY_USER_TENANT_MISMATCH", "Tenant policy conflicts with the supplied authenticated tenant.", "BLOCKED")
 
 
+def _sql_value(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return str(value)
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _row_filter_problem(tree, source, sources, column, operator, value, terms):
+    """Why a required row filter was not verified: CONFLICT, NOT_MANDATORY or MISSING."""
+    for term in terms:
+        term = unwrap(term)
+        if operator and isinstance(term, operator) and isinstance(term.left, exp.Column) \
+                and isinstance(term.right, exp.Literal) and resolve_column(term.left, sources) is source \
+                and term.left.name.lower() == column and str(term.right.this) != str(value):
+            return "CONFLICT", term.right.this
+    for predicate in filter_predicates(tree):
+        for node in predicate.find_all(exp.Column):
+            if node.name.lower() == column and resolve_column(node, sources) is source:
+                return "NOT_MANDATORY", None
+    return "MISSING", None
+
+
 def verify_row_rules(tree, sources, rules):
+    """
+    Prove every additional policy row filter as a mandatory condition per alias.
+
+    These filters are never added automatically (see ARCHITECTURE.md). A failure
+    names each exact condition the SQL must contain, so the user can add it.
+    """
     operators = {"=": exp.EQ, "!=": exp.NEQ, "<>": exp.NEQ, ">": exp.GT, ">=": exp.GTE, "<": exp.LT, "<=": exp.LTE}
+    problems = []
     for rule in rules:
         table = str(rule["table"]).lower()
         column = str(rule.get("column") or rule.get("field")).lower()
@@ -165,7 +193,8 @@ def verify_row_rules(tree, sources, rules):
             continue
         if column == REGISTRY[table]:
             continue
-        operator = operators.get(str(rule.get("operator", "=")).upper())
+        operator_text = str(rule.get("operator", "=")).upper()
+        operator = operators.get(operator_text)
         for source in applicable_sources:
             # WHERE is restrictive for all rows. For a nullable joined source,
             # its own ON can also restrict the rows it contributes.
@@ -180,7 +209,31 @@ def verify_row_rules(tree, sources, rules):
                     if resolve_column(term.left, sources) is source and term.left.name.lower() == column and str(term.right.this) == str(rule["value"]):
                         found = True
             if not found:
-                raise IsolationError("ROW_FILTER_MISMATCH", f"Required filter for {source['alias']}.{column} is missing or cannot be verified.", "BLOCKED")
+                problem, found_value = _row_filter_problem(tree, source, sources, column, operator, rule["value"], terms)
+                problems.append({
+                    "alias": source["alias"], "table": table, "column": column,
+                    "operator": operator_text, "value": rule["value"], "problem": problem,
+                    "foundValue": found_value, "placement": "JOIN_ON_OR_WHERE" if source["join"] is not None else "WHERE",
+                    "condition": f"{source['alias']}.{column} {operator_text} {_sql_value(rule['value'])}",
+                })
+    if problems:
+        raise IsolationError("ROW_FILTER_MISMATCH", _row_filter_message(problems), "BLOCKED", problems)
+
+
+def _row_filter_message(problems):
+    parts = []
+    for item in problems:
+        where = "the WHERE clause (or the ON condition of its LEFT JOIN)" if item["placement"] == "JOIN_ON_OR_WHERE" else "the WHERE clause"
+        if item["problem"] == "CONFLICT":
+            parts.append(f"The query filters {item['alias']}.{item['column']} = {item['foundValue']}, but this user's policy "
+                         f"only allows {item['condition']}.")
+        elif item["problem"] == "NOT_MANDATORY":
+            parts.append(f"{item['condition']} must apply to every row: add it to {where} with AND, not inside OR "
+                         "or another expression.")
+        else:
+            parts.append(f"Add {item['condition']} to {where}.")
+    noun = "filter" if len(problems) == 1 else "filters"
+    return f"Required policy row {noun} missing or not verifiable. " + " ".join(parts)
 
 
 def verify_isolation(sql, dialect, expected, rules):
@@ -289,6 +342,8 @@ def isolate_sql(sql, tenant_id, rules=None, dialect="mysql", repair=True):
                       rowFiltersVerified=True)
     except IsolationError as error:
         result.update(status=error.status, reasonCode=error.code, message=str(error), applied=False, changes=[])
+        if error.details:
+            result["requiredRowFilters"] = error.details
     except SQLInspectorError as error:
         result.update(reasonCode="SQL_PARSE_FAILED", message=str(error))
     return result
