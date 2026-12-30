@@ -125,6 +125,11 @@ def build_views(result, intent: Optional[str] = None, presentation_types: Option
         "summary": lambda: _summary_view(rows, profile, intent),
     }
     views = [builders[kind]() for kind in types]
+    if rows and not any(view["available"] for view in views):
+        # A future figure ("turnover probability next month") is classified as a
+        # single value, but its result is the history the forecast uses. Lead
+        # with formats that can show it; the unavailable ones keep their reason.
+        views = [builders[kind]() for kind in choose_from_data(rows, profile) if kind not in types] + views
 
     summary = next((v for v in views if v["type"] == "summary" and v["available"]), None)
     log_step(

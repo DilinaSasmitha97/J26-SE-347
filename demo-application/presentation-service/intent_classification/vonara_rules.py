@@ -12,12 +12,14 @@ _derive_roles, _infer_from_fact_table and the IMPLICIT forecast trigger, which
 needs a schema-bound date column) are deliberately left out.
 
 Local additions are kept apart from the copies: EXTRA_INTENT_MARKERS, the
-weak-evidence confidence cap, and the split of forecast markers into strong and
-soft ones.
+weak-evidence confidence cap, the split of forecast markers into strong and
+soft ones, and the sentence patterns in question_patterns.py.
 """
 
 import re
 from typing import Dict, List, Tuple
+
+from . import question_patterns
 
 INTENTS = (
     "TREND_ANALYSIS", "COMPARISON", "RANKING", "PROPORTION", "DISTRIBUTION",
@@ -197,6 +199,8 @@ STRONG_PREDICTION_MARKERS = ("predict", "prediction", "forecast", "forecasting",
 PREDICTION_CONFIDENCE = {
     "DECLINED": 0.97,
     "EXPLICIT": 0.90,
+    "ESTIMATE": 0.90,
+    "SCHEDULED": 0.80,
     "SOFT": 0.50,
     "NONE": 0.80,
 }
@@ -315,6 +319,8 @@ def rule_prediction(question: str) -> Tuple[bool, float, str]:
 
     DECLINED  -> False, 0.97   the user turned a forecast down
     EXPLICIT  -> True,  0.90   strong forecast word, or a what-if scenario
+    ESTIMATE  -> True,  0.90   a future likelihood or change ("probability of ... next month")
+    SCHEDULED -> False, 0.80   records with a stored future date ("contracts expiring next month")
     SOFT      -> True,  0.50   only a soft future cue: below threshold, the AI decides
     NONE      -> False, 0.80   no forecast cue
     """
@@ -324,11 +330,12 @@ def rule_prediction(question: str) -> Tuple[bool, float, str]:
         trigger = "DECLINED"
     elif what_if or any(_prediction_marker_found(m, text, plural=True) for m in STRONG_PREDICTION_MARKERS):
         trigger = "EXPLICIT"
-    elif any(_prediction_marker_found(m, text, plural=False) for m in PREDICTION_EXPLICIT):
-        trigger = "SOFT"
     else:
-        trigger = "NONE"
-    return trigger in ("EXPLICIT", "SOFT"), PREDICTION_CONFIDENCE[trigger], trigger
+        trigger = question_patterns.future_reading(text)
+        if trigger is None:
+            soft = any(_prediction_marker_found(m, text, plural=False) for m in PREDICTION_EXPLICIT)
+            trigger = "SOFT" if soft else "NONE"
+    return trigger in ("EXPLICIT", "ESTIMATE", "SOFT"), PREDICTION_CONFIDENCE[trigger], trigger
 
 
 def rule_intent(question: str) -> Tuple[str, float, str]:
@@ -341,6 +348,15 @@ def rule_intent(question: str) -> Tuple[str, float, str]:
     if intent != UNKNOWN and scores[intent] <= WEAK_EVIDENCE_MAX_SCORE:
         confidence = min(confidence, WEAK_EVIDENCE_CONFIDENCE_CAP)
         rationale += " Weak evidence only; confidence capped."
+
+    pattern = question_patterns.pattern_intent(scored_text)
+    if pattern:
+        pattern_choice, pattern_confidence, reason = pattern
+        if pattern_choice != intent or confidence < pattern_confidence and confidence <= WEAK_EVIDENCE_CONFIDENCE_CAP:
+            intent, confidence = pattern_choice, pattern_confidence
+            rationale = f"Sentence pattern: {reason}."
+        if intent == "KPI_SINGLE_VALUE" and question_patterns.PROBABILITY.search(text):
+            return intent, confidence, rationale  # one figure even when "predict" is used
 
     # Stage 8 promotes a lookup or scalar reading to a trend when a forecast is
     # explicitly requested, since a forecast presupposes a time series. Only

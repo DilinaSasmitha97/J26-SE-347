@@ -67,6 +67,11 @@ class FormatTests(RulesOnlySummary):
         for kind in ("bar_chart", "pie_chart", "line_chart"):
             self.assertFalse(views[kind]["available"], kind)
 
+    def test_history_behind_a_future_figure_leads_with_formats_that_can_show_it(self):
+        views = build_views(MONTHLY, "KPI_SINGLE_VALUE", ["single_value"])["views"]
+        self.assertEqual([(v["type"], v["available"]) for v in views],
+                         [("table", True), ("line_chart", True), ("single_value", False)])
+
     def test_line_chart_over_time_uses_iso_dates(self):
         views = views_by_type(MONTHLY)
         line = views["line_chart"]["block"]["spec"]

@@ -59,9 +59,9 @@ Confidences and the deciding source appear only in the presentation service's
 console log, never in the response.
 
 The frontend calls only the Node backend. User policy, Authenticated user and
-NL-to-SQL rules start empty and remain editable. Paste or upload your own JSON;
-the application does not load stored demo users or role policy files. Reset
-clears those fields. User and policy are required; extra NL-to-SQL rules are
+NL-to-SQL rules start with the admin demo files
+(`docs/hrms-policy-variants/03-admin.*.json`) and remain editable. Paste or upload
+your own JSON to replace them; Reset restores the admin defaults. User and policy are required; extra NL-to-SQL rules are
 optional. User JSON must include `userId` and `role`. Policy JSON must include
 `allowedTables`; its `valueFrom` filters resolve against the supplied user claims.
 The gateway uses this manual context for generation, checks, masking and scenarios.

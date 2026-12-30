@@ -48,7 +48,10 @@ Internal routes:
   `presentation_types` and `prediction_needed`. The request accepts only
   `nl_query`; any other field is rejected (422). Rules run first, using the
   stage-8 Vonara lexicon and confidence formula copied into
-  `intent_classification/vonara_rules.py`; formats follow the intent or the
+  `intent_classification/vonara_rules.py`, then sentence patterns in
+  `intent_classification/question_patterns.py` (one future figure such as
+  "probability of turnover next month" is a single value plus a forecast, not a
+  trend); measure changes with `evaluate_intent.py`. Formats follow the intent or the
   formats the user names. A decision below 0.55 confidence is sent to the LLM
   (one attempt), which replaces it only at 0.60 or more. No key, a transport
   error or invalid output keeps the rule answers. A declined forecast and

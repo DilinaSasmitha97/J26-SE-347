@@ -2,6 +2,7 @@ import { EnginePanel, EngineReport, useEngineSettings } from './EnginePanel';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../App.jsx';
+import { DEFAULT_FILES, DEFAULT_POLICY_TEXT, DEFAULT_RULES_TEXT, DEFAULT_USER_TEXT } from '../defaultContext.js';
 import PresentationResult from '../components/PresentationResult.jsx';
 import DataPresentation from '../components/DataPresentation.jsx';
 import PredictionCard from '../components/PredictionCard.jsx';
@@ -527,12 +528,12 @@ function ActivityLog({ entries, onClear }) {
 
 export default function NlPipeline() {
   const [question, setQuestion] = useState(SAMPLE_QUESTION);
-  const [policyText, setPolicyText] = useState('');
-  const [userText, setUserText] = useState('');
+  const [policyText, setPolicyText] = useState(DEFAULT_POLICY_TEXT);
+  const [userText, setUserText] = useState(DEFAULT_USER_TEXT);
   const engine = useEngineSettings();
   const [businessText, setBusinessText] = useState('');
-  const [rulesText, setRulesText] = useState('');
-  const [files, setFiles] = useState({ policy: '', user: '', rules: '', business: '' });
+  const [rulesText, setRulesText] = useState(DEFAULT_RULES_TEXT);
+  const [files, setFiles] = useState(DEFAULT_FILES);
 
   const [genState, setGenState] = useState('idle');
   const [lookup, setLookup] = useState(null);
@@ -689,11 +690,11 @@ export default function NlPipeline() {
     setClassification(NO_CLASSIFICATION);
     setLookup(null);
     setQuestion(SAMPLE_QUESTION);
-    setPolicyText('');
-    setUserText('');
+    setPolicyText(DEFAULT_POLICY_TEXT);
+    setUserText(DEFAULT_USER_TEXT);
     setBusinessText('');
-    setRulesText('');
-    setFiles({ policy: '', user: '', rules: '', business: '' });
+    setRulesText(DEFAULT_RULES_TEXT);
+    setFiles(DEFAULT_FILES);
     setGenState('idle'); setGenError(null); setGenerated(null); setSql('');
     clearVerification();
     setLogs([]);

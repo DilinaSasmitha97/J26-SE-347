@@ -70,6 +70,36 @@ class RuleClassificationTests(unittest.TestCase):
         self.assertClassified("Predict the next three months of attrition", "TREND_ANALYSIS",
                               ["table", "line_chart"], True)
 
+    def test_one_future_figure_is_a_single_value_with_a_forecast(self):
+        for question in ("What is the probability of voluntary employee turnover next month?",
+                         "Predict the probability of turnover next month",
+                         "What are the chances of an employee leaving next quarter?"):
+            self.assertClassified(question, "KPI_SINGLE_VALUE", ["single_value"], True)
+        self.assertClassified("What is the current turnover rate?", "KPI_SINGLE_VALUE", ["single_value"], False)
+
+    def test_a_likelihood_per_period_or_group_is_not_a_single_value(self):
+        self.assertClassified("Monthly probability of turnover over the next year", "TREND_ANALYSIS",
+                              ["table", "line_chart"], True)
+        self.assertClassified("What is the probability of turnover by department next month?", "COMPARISON",
+                              ["table", "bar_chart"], True)
+
+    def test_records_with_a_stored_future_date_are_not_forecasts(self):
+        for question in ("Show employees whose contracts expire next month", "List the upcoming public holidays",
+                         "Which employees have leave approved for next week?"):
+            self.assertClassified(question, "DETAIL_LOOKUP", ["table"], False)
+
+    def test_sentence_patterns_correct_the_keyword_scores(self):
+        for question, intent in (
+                ("Average salary by job level", "COMPARISON"),
+                ("Is the average salary higher in Finance or in HR?", "COMPARISON"),
+                ("Show the number of resignations per month in 2025", "TREND_ANALYSIS"),
+                ("Is absenteeism going up or down?", "TREND_ANALYSIS"),
+                ("Is there a link between overtime and absenteeism?", "CORRELATION"),
+                ("What is the split between full-time and contract staff?", "PROPORTION"),
+                ("How are salaries spread across the company?", "DISTRIBUTION"),
+                ("What are the email and phone of each employee?", "DETAIL_LOOKUP")):
+            self.assertEqual(self.classify(question)["intent"], intent, question)
+
     def test_prediction_exclusions(self):
         for question in ("Show monthly attrition trend without predictions",
                          "Show monthly hires and do not forecast",
@@ -300,6 +330,17 @@ class IndependenceTests(unittest.TestCase):
                 types = response["presentation_types"]
                 self.assertTrue(types, question)
                 self.assertEqual(len(types), len(set(types)), question)
+
+
+class LabelledSetTests(unittest.TestCase):
+    def test_hr_accuracy_does_not_regress(self):
+        """Rules only. evaluate_intent.py lists the individual misses."""
+        import intent_hr_testset
+        cases = intent_hr_testset.DEV + intent_hr_testset.HOLDOUT
+        with patch.object(llm, "is_available", return_value=False), patch.object(classifier, "log_step"):
+            answers = [(classifier.classify_intent(q), accepted, prediction) for q, accepted, prediction in cases]
+        right = sum(a["intent"] in accepted and a["prediction_needed"] == p for a, accepted, p in answers)
+        self.assertGreaterEqual(right / len(cases), 0.95)
 
 
 if __name__ == "__main__":

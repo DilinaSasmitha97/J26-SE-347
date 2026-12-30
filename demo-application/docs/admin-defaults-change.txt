@@ -1,0 +1,177 @@
+DEMO APPLICATION CHANGES
+Date: 2026-12-30
+Branch: Vona-AI-Finetune (not committed yet)
+
+  Part 1. Admin policy, user and rules loaded by default
+  Part 2. More accurate intent classification
+
+
+==================================================================
+PART 1. ADMIN POLICY, USER AND RULES LOADED BY DEFAULT
+==================================================================
+
+
+SUMMARY
+
+The demo app now opens with the admin policy, user and rules already filled in.
+Before this change the fields started empty and had to be pasted or uploaded.
+The Reset button now restores the admin defaults instead of clearing the fields.
+All fields can still be edited, pasted over or replaced by upload.
+
+
+WHAT EACH PAGE LOADS
+
+NL -> SQL pipeline page
+  Policy, user and rules are preloaded, and their file names are shown.
+  Business context still starts empty.
+
+SQL verification console
+  Policy and user are preloaded. This page has no rules field.
+
+Write requests page
+  Not changed. Approvers still enter their own identity.
+
+
+WHERE THE DEFAULTS COME FROM
+
+  docs/hrms-policy-variants/03-admin.policy.json
+  docs/hrms-policy-variants/03-admin.user.json    (example-admin, ADMIN, tenant 101)
+  docs/hrms-policy-variants/03-admin.rules.json
+
+The app reads these files directly; there is no second copy. To change the
+defaults, edit these files. To use another role, change the imports and the
+file names in frontend/src/defaultContext.js.
+
+
+FILES CHANGED
+
+  frontend/src/defaultContext.js (new)
+      Imports the three admin files and provides them as the default text.
+  frontend/src/App.jsx
+      SQL console starts with, and resets to, the admin policy and user.
+  frontend/src/pages/NlPipeline.jsx
+      Pipeline starts with, and resets to, the admin policy, user and rules.
+  frontend/src/pages/NlPipeline.test.jsx
+      Tests now expect the admin defaults instead of empty fields.
+  README.md
+      Describes the new starting values and Reset behaviour.
+
+No backend code was changed.
+
+
+TESTING
+
+  All 64 frontend tests passed, run in groups rather than as one full run.
+  Two pipeline tests hit their 5-second limit when several jobs ran at once,
+  then passed when run alone. One took about 5.2 seconds, so it may
+  occasionally time out on a slow or busy machine.
+  The production build succeeded.
+  The change was not checked by hand in a browser.
+
+
+KNOWN ISSUES
+
+1. The console's "Allowed" example is blocked under the admin policy.
+   It uses employees.name and employees.job_title, which are not in the HRMS
+   schema. Suggested fix: use first_name and last_name.
+
+2. The "Blocked column" example is blocked, but because employees.name and
+   employees.salary are not in the schema, not because the policy denies them.
+
+3. The pipeline's sample question asks about "my department", but the admin
+   user has no department. A company-wide question would fit better.
+
+4. frontend/dist has not been rebuilt. start-all.bat uses the dev server, so
+   the change appears there. Run "npm run build" in frontend if dist is served.
+
+
+==================================================================
+PART 2. MORE ACCURATE INTENT CLASSIFICATION
+==================================================================
+
+THE PROBLEM
+
+"What is the probability of voluntary employee turnover next month?" was
+classified as Trend analysis (table and line chart). It asks for one future
+figure, so it should be a single value that needs a prediction.
+
+Two causes were found:
+  - The keyword rules had no decisive match, so the AI was asked. Its prompt did
+    not explain how one future figure differs from a trend, and its answer to
+    this question varied between runs.
+  - For other questions the keyword rules were confidently wrong, so the AI was
+    never asked. Example: "Average salary by job level" was read as one average
+    instead of a comparison.
+
+
+WHAT CHANGED (all in presentation-service)
+
+  intent_classification/question_patterns.py (new)
+      Reads the shape of the question, not only single words. Examples:
+        probability, likelihood or risk of something  -> single value
+        an aggregate for each group                   -> comparison
+        an aggregate for each period, or up or down   -> trend
+        a link between two measures                   -> correlation
+      Also separates real forecasts from records that already have a future
+      date, such as "contracts that expire next month" (no prediction needed).
+  intent_classification/vonara_rules.py
+      Uses these patterns after the existing keyword scores.
+  intent_classification/prompt.py
+      Clearer definitions and two new examples for the AI.
+  data_presentation/views.py
+      A forecast needs past data, so a "single value" question can return many
+      rows. If no recommended format can show the result, formats that suit the
+      data are now shown first instead of an empty Single value tab.
+  evaluate_intent.py and intent_hr_testset.py (new)
+      Accuracy check with 88 labelled HR questions.
+      Run "python evaluate_intent.py --misses" to list wrong answers.
+  README.md, test_intent_classification.py, test_data_presentation.py
+      Updated for the new behaviour.
+
+
+RESULTS (correct intents, rules only, without the AI)
+
+                                   Before          After
+  HR questions, tuning set         29 of 44        44 of 44
+  HR questions, second set         34 of 44        44 of 44
+  Prototype test set               46 of 48        46 of 48
+  Spider benchmark, DEV            496 of 531      505 of 531
+  Spider benchmark, TEST           453 of 501      455 of 501
+  New questions written by the AI  41 of 61        44 of 61, then 52 of 61
+
+With the AI enabled, the old version scored 36 of 44 and 42 of 44 on the two HR
+sets. The new version has not had the same full run with the AI enabled.
+
+How to read these numbers:
+  - The HR questions and the patterns have the same author, so the HR scores are
+    optimistic. They do not mean the classifier is always right.
+  - The last row is the fairest test. 44 of 61 was the first result on unseen
+    questions. 52 of 61 came after fixing some of the misses, so it is no longer
+    an unseen test. Some of its labels are also debatable.
+
+
+TESTING
+
+  All 110 presentation service tests passed. After later pattern changes the
+  38 classification and 25 data presentation tests passed again.
+  27 related backend tests passed.
+  With the new prompt, the AI classified the reported question correctly.
+  Not checked by hand in a browser.
+
+
+STILL OPEN
+
+1. Restart the presentation service (port 8004) to load the changes.
+
+2. The rules can still be confidently wrong on unusual wording, and the AI is not
+   asked in those cases. Asking the AI every time was tested and rejected:
+                                     HR (88)    General (50)
+     Rules only                      86         45
+     AI only                         87         42
+     Rules, AI when unsure (kept)    88         48
+   The AI often read "which X has the most ..." as a record lookup instead of a
+   ranking. Questions were sent to the AI in batches, and 25 of the 75 planned
+   general questions were not scored because AI requests failed.
+
+3. The Groq account allows 8,000 tokens per minute, about five AI-classified
+   questions. Above that, the classifier falls back to the rules.

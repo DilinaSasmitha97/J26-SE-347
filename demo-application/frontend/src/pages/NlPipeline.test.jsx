@@ -3,10 +3,17 @@ import React from 'react';
 import { afterEach, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
 import NlPipeline from './NlPipeline.jsx';
+import { DEFAULT_POLICY_TEXT, DEFAULT_RULES_TEXT, DEFAULT_USER_TEXT } from '../defaultContext.js';
 
 vi.mock('vega-embed', () => ({ default: vi.fn(async () => ({ view: { finalize: vi.fn() } })) }));
 
 afterEach(() => { vi.unstubAllGlobals(); window.localStorage.clear(); });
+const defaultRules = JSON.parse(DEFAULT_RULES_TEXT);
+const expectDefaultContext = () => {
+  expect(screen.getByLabelText('User policy').value).toBe(DEFAULT_POLICY_TEXT);
+  expect(screen.getByLabelText('Authenticated user').value).toBe(DEFAULT_USER_TEXT);
+  expect(screen.getByLabelText('NL-to-SQL rules').value).toBe(DEFAULT_RULES_TEXT);
+};
 const user = { userId: 'user-101-manager', role: 'MANAGER', tenantId: 101 };
 const policy = { allowedTables: ['employees'], deniedColumns: [] };
 const sql = 'SELECT COUNT(*) AS headcount FROM employees WHERE tenant_id = 101 AND department_id = 1';
@@ -78,7 +85,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-it('classifies only after Generate SQL is clicked, with empty context editors, and generates no SQL until Continue', async () => {
+it('classifies only after Generate SQL is clicked, with the admin defaults loaded, and generates no SQL until Continue', async () => {
   const question = 'Give me the gender distribution in my company';
   const fetch = fakeFetch((body) => reply(classified(body.nl_query, 'PROPORTION', ['table', 'pie_chart', 'bar_chart'])));
   vi.stubGlobal('fetch', fetch);
@@ -96,7 +103,7 @@ it('classifies only after Generate SQL is clicked, with empty context editors, a
   expect(within(card()).getByLabelText('Prediction needed').textContent).toBe('No');
   expect(JSON.parse(within(card()).getByText('Structured JSON').parentElement.querySelector('pre').textContent))
     .toEqual(classified(question, 'PROPORTION', ['table', 'pie_chart', 'bar_chart']));
-  for (const label of ['User policy', 'Authenticated user', 'NL-to-SQL rules']) expect(screen.getByLabelText(label).value).toBe('');
+  expectDefaultContext();
   expect(bodiesFor(fetch, GENERATE)).toEqual([]);
   expect(screen.queryByLabelText('Generated SQL')).toBeNull();
 });
@@ -119,7 +126,7 @@ it('shows a loading state and the prediction requirement for a forecast question
 it('Continue to SQL sends the question, rules and engine settings, keeps the classification, and context edits do not reclassify', async () => {
   const fetch = fakeFetch(); vi.stubGlobal('fetch', fetch);
   render(<NlPipeline />); await generate();
-  expect(bodiesFor(fetch, GENERATE)).toEqual([{ engineSettings, question: 'How many employees?', user, policy, rules: null }]);
+  expect(bodiesFor(fetch, GENERATE)).toEqual([{ engineSettings, question: 'How many employees?', user, policy, rules: defaultRules }]);
   expect(bodiesFor(fetch, CLASSIFY)).toEqual([{ nl_query: 'How many employees?' }]);
   expect(within(card()).getByText('Single value')).toBeTruthy();
 
@@ -172,7 +179,7 @@ it('rejects an invalid classification, offers Retry, and can continue without cl
 
   fireEvent.click(continueAnywayButton());
   await waitFor(() => expect(screen.getByLabelText('Generated SQL').value).toBe(sql));
-  expect(bodiesFor(fetch, GENERATE)).toEqual([{ engineSettings, question: 'How many employees?', user, policy, rules: null }]);
+  expect(bodiesFor(fetch, GENERATE)).toEqual([{ engineSettings, question: 'How many employees?', user, policy, rules: defaultRules }]);
 });
 
 it('sends the original question with edited SQL and invalidates old presentation when SQL changes', async () => {
@@ -182,7 +189,7 @@ it('sends the original question with edited SQL and invalidates old presentation
   fireEvent.change(screen.getByLabelText('Generated SQL'), { target: { value: edited } });
   fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
   await screen.findByLabelText('Direct answer');
-  expect(bodiesFor(fetch, '/api/secure-query')).toEqual([{ sql: edited, question: 'How many employees?', user, policy, rules: null, execute: true }]);
+  expect(bodiesFor(fetch, '/api/secure-query')).toEqual([{ sql: edited, question: 'How many employees?', user, policy, rules: defaultRules, execute: true }]);
   fireEvent.change(screen.getByLabelText('Generated SQL'), { target: { value: sql } });
   expect(screen.queryByLabelText('Direct answer')).toBeNull();
 });
@@ -226,10 +233,10 @@ it('shows an isolation refusal with no final SQL or execution result', async () 
   expect(bodiesFor(fetch, PRESENT)).toEqual([]);
 });
 
-it('starts and resets with empty context fields and uses pasted rules without overwriting inputs', async () => {
+it('starts and resets with the admin defaults and uses pasted rules without overwriting inputs', async () => {
   const fetch = fakeFetch(); vi.stubGlobal('fetch', fetch);
   render(<NlPipeline />);
-  for (const label of ['User policy', 'Authenticated user', 'NL-to-SQL rules']) expect(screen.getByLabelText(label).value).toBe('');
+  expectDefaultContext();
   const rules = { constraints: ['Order by headcount descending.'] };
   fireEvent.change(screen.getByLabelText('NL-to-SQL rules'), { target: { value: JSON.stringify(rules) } });
   await generate();
@@ -241,7 +248,7 @@ it('starts and resets with empty context fields and uses pasted rules without ov
   fireEvent.change(screen.getByLabelText('User policy'), { target: { value: '{}' } });
   expect(screen.getByLabelText('Generated SQL').value).toBe(sql);
   fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-  for (const label of ['User policy', 'Authenticated user', 'NL-to-SQL rules']) expect(screen.getByLabelText(label).value).toBe('');
+  expectDefaultContext();
   expect(within(card()).queryByLabelText('Presentation types')).toBeNull();
 });
 
@@ -280,15 +287,15 @@ it('retests the same edited SQL with each current policy and identity, clearing 
   fireEvent.change(screen.getByLabelText('Authenticated user'), { target: { value: JSON.stringify(testUser) } });
   validate();
   await screen.findByLabelText('Results', {}, WAIT);
-  expect(secureCalls()[1]).toEqual({ sql: edited, question: 'How many employees?', user: testUser, policy: testPolicy, rules: null, execute: true });
-  expect(bodiesFor(fetch, PRESENT)[1]).toEqual({ resultId: 'result-1', user: testUser, policy: testPolicy, rules: null,
+  expect(secureCalls()[1]).toEqual({ sql: edited, question: 'How many employees?', user: testUser, policy: testPolicy, rules: defaultRules, execute: true });
+  expect(bodiesFor(fetch, PRESENT)[1]).toEqual({ resultId: 'result-1', user: testUser, policy: testPolicy, rules: defaultRules,
     classification: { intent: 'KPI_SINGLE_VALUE', presentation_types: ['single_value'], prediction_needed: false } });
 
   fireEvent.change(screen.getByLabelText('User policy'), { target: { value: JSON.stringify(policy) } });
   fireEvent.change(screen.getByLabelText('Authenticated user'), { target: { value: JSON.stringify({ ...testUser, tenantId: 101 }) } });
   validate();
   await screen.findByLabelText('Results', {}, WAIT);
-  expect(secureCalls()[2]).toEqual({ sql: edited, question: 'How many employees?', user: { ...testUser, tenantId: 101 }, policy, rules: null, execute: true });
+  expect(secureCalls()[2]).toEqual({ sql: edited, question: 'How many employees?', user: { ...testUser, tenantId: 101 }, policy, rules: defaultRules, execute: true });
   expect(screen.getByLabelText('Generated SQL').value).toBe(edited);
   expect(bodiesFor(fetch, GENERATE)).toHaveLength(1);
   expect(bodiesFor(fetch, CLASSIFY)).toHaveLength(1);
@@ -325,7 +332,7 @@ it('after execution shows the result in the classified formats, using the stored
   const results = await screen.findByLabelText('Results', {}, WAIT);
   await waitFor(() => expect(within(results).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Single value', 'Table']), WAIT);
   expect(within(results).getByRole('tabpanel').textContent).toContain('Headcount7');
-  expect(bodiesFor(fetch, PRESENT)).toEqual([{ resultId: 'result-1', user, policy, rules: null,
+  expect(bodiesFor(fetch, PRESENT)).toEqual([{ resultId: 'result-1', user, policy, rules: defaultRules,
     classification: { intent: 'KPI_SINGLE_VALUE', presentation_types: ['single_value'], prediction_needed: false } }]);
   expect(bodiesFor(fetch, PREDICT)).toEqual([]);
   expect(JSON.stringify(bodiesFor(fetch, PRESENT))).not.toContain('rows');
@@ -363,7 +370,7 @@ it('a forecast question also runs the prediction layer on the stored result', as
   const card = await screen.findByLabelText('Prediction', {}, WAIT);
   await waitFor(() => expect(within(card).getAllByRole('tab').map((t) => t.textContent))
     .toEqual(['Forecast', 'Forecast table', 'Anomalies', 'Readiness & method', 'Summary']), WAIT);
-  expect(bodiesFor(fetch, PREDICT)).toEqual([{ resultId: 'result-1', user, policy, rules: null,
+  expect(bodiesFor(fetch, PREDICT)).toEqual([{ resultId: 'result-1', user, policy, rules: defaultRules,
     classification: { intent: 'TREND_ANALYSIS', presentation_types: ['table', 'line_chart'], prediction_needed: true } }]);
 
   fireEvent.change(screen.getByLabelText('Generated SQL'), { target: { value: sql.replace('COUNT(*)', 'COUNT(id)') } });
@@ -438,7 +445,7 @@ it('AI answer is on by default and answers from the stored result only', async (
   const card = await screen.findByLabelText('AI answer', { selector: 'section' }, WAIT);
   await waitFor(() => expect(card.textContent).toContain('There are 7 employees in your department.'), WAIT);
   expect(card.textContent).toContain('numbers match the data');
-  expect(bodiesFor(fetch, ANSWER)).toEqual([{ resultId: 'result-1', user, policy, rules: null }]);
+  expect(bodiesFor(fetch, ANSWER)).toEqual([{ resultId: 'result-1', user, policy, rules: defaultRules }]);
   // The rows are still shown in the classified formats.
   const results = await screen.findByLabelText('Results', {}, WAIT);
   await waitFor(() => expect(within(results).getAllByRole('tab').length).toBe(2), WAIT);
@@ -502,7 +509,7 @@ it('a forecast question asks the gateway for the forecast-history row limit', as
   fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
   await screen.findByLabelText('Prediction', {}, WAIT);
   expect(bodiesFor(fetch, '/api/secure-query')).toEqual([{ sql, question: 'How many employees?',
-    user, policy, rules: null, execute: true, purpose: 'prediction' }]);
+    user, policy, rules: defaultRules, execute: true, purpose: 'prediction' }]);
 });
 
 it('a non-forecast question does not send a purpose', async () => {

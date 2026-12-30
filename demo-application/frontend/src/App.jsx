@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { DEFAULT_POLICY_TEXT, DEFAULT_USER_TEXT } from './defaultContext.js';
 
 const SQL_EXAMPLES = {
   allowed: 'SELECT name, job_title\nFROM employees\nWHERE tenant_id = 101 AND department_id = 1;',
@@ -153,8 +154,8 @@ function ResultPanel({ result, loading }) {
 }
 
 export default function App() {
-  const [policyText, setPolicyText] = useState('');
-  const [userText, setUserText] = useState('');
+  const [policyText, setPolicyText] = useState(DEFAULT_POLICY_TEXT);
+  const [userText, setUserText] = useState(DEFAULT_USER_TEXT);
   const [sql, setSql] = useState(SQL_EXAMPLES.allowed);
   const [errors, setErrors] = useState({});
   const [result, setResult] = useState(null);
@@ -163,8 +164,8 @@ export default function App() {
   const lineCount = useMemo(() => sql.split('\n').length, [sql]);
 
   const resetInputs = () => {
-    setPolicyText('');
-    setUserText('');
+    setPolicyText(DEFAULT_POLICY_TEXT);
+    setUserText(DEFAULT_USER_TEXT);
     setSql(SQL_EXAMPLES.allowed);
     setErrors({});
     setResult(null);
