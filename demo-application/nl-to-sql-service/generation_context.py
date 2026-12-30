@@ -41,12 +41,12 @@ def select_terms(mapping, question):
     return selected
 
 
-def build_context(business_context=None, now=None, *, question="", entity=None):
+def build_context(business_context=None, now=None, *, question="", entity=None, include_date=True):
     context = {}
     terms = select_terms(business_context or {}, words(question))
     if terms:
         context["business_context"] = terms
-    if RELATIVE.search(question) or (terms and RELATIVE.search(json.dumps(terms, ensure_ascii=False))):
+    if include_date and (RELATIVE.search(question) or (terms and RELATIVE.search(json.dumps(terms, ensure_ascii=False)))):
         instant = now if now is not None else datetime.now().astimezone()
         context.update(current_date=instant.date().isoformat(), utc_offset=instant.isoformat()[-6:])
     if entity:

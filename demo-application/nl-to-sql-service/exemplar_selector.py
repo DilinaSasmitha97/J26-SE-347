@@ -29,7 +29,7 @@ class ExemplarSelector:
     def get_instance(cls, train_path: str = os.getenv("SPIDER_TRAIN_PATH", r"D:\spider_data\train_spider.json")):
         if cls._instance is None:
             cls._instance = cls(train_path)
-            cls._instance.initialize()
+            # Only initialize for legacy callers that actually request examples.
         return cls._instance
 
     def initialize(self):
@@ -80,6 +80,7 @@ class ExemplarSelector:
         Retrieves top-k most structurally relevant training question-SQL pairs.
         Runs in ~1-3ms in pure local matrix operations.
         """
+        self.initialize()
         if not self._is_initialized or not self.vectorizer or not self.examples:
             return []
 

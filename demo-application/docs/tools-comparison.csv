@@ -1,0 +1,313 @@
+id,question,tools,correct,seconds,sql,tokens,calls,ground,retries,tables,error
+1,How many employees are there across all statuses?,False,True,3.715,"SELECT COUNT(*) AS employee_count
+FROM employees
+WHERE tenant_id = 101;",7143,0,No match,0,64,
+1,How many employees are there across all statuses?,True,True,2.552,"SELECT COUNT(*) AS employee_count
+FROM employees e
+WHERE e.tenant_id = 101;",7632,0,No match,0,64,
+2,Count employees with ACTIVE status,False,True,2.278,"SELECT COUNT(employee_id) AS employee_count
+FROM employees
+WHERE tenant_id = 101
+  AND employment_status = 'ACTIVE';",7159,0,No match,0,64,
+2,Count employees with ACTIVE status,True,True,2.747,"SELECT COUNT(e.employee_id) AS active_employee_count
+FROM employees e
+WHERE e.tenant_id = 101
+  AND e.employment_status = 'ACTIVE';",7662,0,No match,0,64,
+3,Count employees on probation by employment status,False,False,4.246,"SELECT e.employment_status, COUNT(e.employee_id) AS employee_count
+FROM employees e
+WHERE e.tenant_id = 101
+  AND e.employment_status = 'PROBATION'
+GROUP BY e.employment_status;",7514,0,No match,0,64,
+3,Count employees on probation by employment status,True,False,1.915,"SELECT e.employment_status, COUNT(*) AS employee_count
+FROM employees e
+WHERE e.tenant_id = 101
+  AND e.employment_status = 'PROBATION'
+GROUP BY e.employment_status;",7665,0,No match,0,64,
+4,How many employees were hired in 2023 regardless of status?,False,True,2.1,"SELECT COUNT(*) AS employee_count
+FROM employees
+WHERE tenant_id = 101
+  AND hire_date >= '2023-01-01'
+  AND hire_date < '2024-01-01';",7358,0,No match,0,64,
+4,How many employees were hired in 2023 regardless of status?,True,True,2.505,"SELECT COUNT(*) AS employee_count
+FROM employees e
+WHERE e.tenant_id = 101
+  AND e.hire_date >= '2023-01-01'
+  AND e.hire_date < '2024-01-01';",7689,0,No match,0,64,
+5,Count employees hired during Q2 of calendar year 2024,False,True,3.254,"SELECT COUNT(employee_id) AS employee_count
+FROM employees
+WHERE tenant_id = 101
+  AND hire_date >= '2024-04-01'
+  AND hire_date < '2024-07-01';",7351,0,No match,0,64,
+5,Count employees hired during Q2 of calendar year 2024,True,True,2.318,"SELECT COUNT(*) AS employee_count
+FROM employees
+WHERE tenant_id = 101
+  AND hire_date >= '2024-04-01'
+  AND hire_date <= '2024-06-30';",7663,0,No match,0,64,
+6,How many employees have no assigned manager?,False,True,1.916,"SELECT COUNT(*) AS employee_count
+FROM employees
+WHERE tenant_id = 101
+  AND manager_employee_id IS NULL;",7259,0,No match,0,64,
+6,How many employees have no assigned manager?,True,True,4.031,"SELECT COUNT(*) AS employee_count
+FROM employees e
+WHERE e.tenant_id = 101
+  AND e.manager_employee_id IS NULL;",7659,0,No match,0,64,
+7,List each gender and its count of employees including all statuses,False,True,2.034,"SELECT gender, COUNT(*) AS employee_count
+FROM employees
+WHERE tenant_id = 101
+GROUP BY gender;",7219,0,No match,0,64,
+7,List each gender and its count of employees including all statuses,True,True,1.665,"SELECT e.gender, COUNT(*) AS employee_count
+FROM employees e
+WHERE e.tenant_id = 101
+GROUP BY e.gender;",7645,0,No match,0,64,
+8,List each employment status and its count of employees including all statuses,False,True,2.084,"SELECT e.employment_status, COUNT(e.employee_id) AS employee_count
+FROM employees e
+WHERE e.tenant_id = 101
+GROUP BY e.employment_status;",7375,0,No match,0,64,
+8,List each employment status and its count of employees including all statuses,True,True,2.84,"SELECT e.employment_status, COUNT(*) AS employee_count
+FROM employees AS e
+WHERE e.tenant_id = 101
+GROUP BY e.employment_status
+ORDER BY e.employment_status
+LIMIT 100;",7765,0,No match,0,64,
+9,List each employment type code and its count of employees including all statuses,False,False,3.932,"SELECT et.employment_type_code, COUNT(e.employee_id) AS employee_count
+FROM employment_types et
+LEFT JOIN employees e
+  ON e.employment_type_code = et.employment_type_code
+ AND e.tenant_id = 101
+GROUP BY et.employment_type_code
+ORDER BY et.employment_type_code;",7552,0,No match,0,64,"('BLOCKED', None)"
+9,List each employment type code and its count of employees including all statuses,True,True,6.579,"SELECT employment_type_code, COUNT(employee_id) AS employee_count
+FROM employees
+WHERE tenant_id = 101
+GROUP BY employment_type_code;",8687,0,No match,0,64,
+10,List each marital status and its count of employees including all statuses,False,True,2.774,"SELECT marital_status, COUNT(employee_id) AS employee_count
+FROM employees
+WHERE tenant_id = 101
+GROUP BY marital_status;",7538,0,No match,0,64,
+10,List each marital status and its count of employees including all statuses,True,True,3.64,"SELECT e.marital_status, COUNT(e.employee_id) AS employee_count
+FROM employees e
+WHERE e.tenant_id = 101
+GROUP BY e.marital_status;",7777,0,No match,0,64,
+11,List each gender and its count of candidates including all statuses,False,True,1.93,"SELECT gender, COUNT(*) AS candidate_count
+FROM candidates
+WHERE tenant_id = 101
+GROUP BY gender;",7212,0,No match,0,64,
+11,List each gender and its count of candidates including all statuses,True,True,2.906,"SELECT c.gender, COUNT(*) AS candidate_count
+FROM candidates c
+WHERE c.tenant_id = 101
+GROUP BY c.gender;",7691,0,No match,0,64,
+12,List each candidate source and its count of candidates including all statuses,False,True,2.696,"SELECT candidate_source, COUNT(*) AS candidate_count
+FROM candidates
+WHERE tenant_id = 101
+GROUP BY candidate_source;",7300,0,No match,0,64,
+12,List each candidate source and its count of candidates including all statuses,True,True,2.012,"SELECT candidate_source, COUNT(*) AS candidate_count
+FROM candidates
+WHERE tenant_id = 101
+GROUP BY candidate_source;",7625,0,No match,0,64,
+13,List each project status and its count of projects including all statuses,False,True,1.939,"SELECT project_status, COUNT(project_id) AS project_count
+FROM projects
+WHERE tenant_id = 101
+GROUP BY project_status;",7302,0,No match,0,64,
+13,List each project status and its count of projects including all statuses,True,True,1.925,"SELECT p.project_status,
+       COUNT(*) AS project_count
+FROM projects AS p
+WHERE p.tenant_id = 101
+GROUP BY p.project_status
+ORDER BY project_count DESC
+LIMIT 100;",7752,0,No match,0,64,
+14,List each project type and its count of projects including all statuses,False,True,2.289,"SELECT p.project_type, COUNT(*) AS project_count
+FROM projects p
+WHERE p.tenant_id = 101
+GROUP BY p.project_type;",7270,0,No match,0,64,
+14,List each project type and its count of projects including all statuses,True,True,1.786,"SELECT p.project_type, COUNT(*) AS project_count
+FROM projects p
+WHERE p.tenant_id = 101
+GROUP BY p.project_type;",7559,0,No match,0,64,
+15,List each department type and its count of departments including all statuses,False,True,2.49,"SELECT department_type, COUNT(*) AS department_count
+FROM departments
+WHERE tenant_id = 101
+GROUP BY department_type;",7299,0,No match,0,64,
+15,List each department type and its count of departments including all statuses,True,True,2.952,"SELECT d.department_type, COUNT(*) AS department_count
+FROM departments d
+WHERE d.tenant_id = 101
+GROUP BY d.department_type;",7605,0,No match,0,64,
+16,List each job level code and its count of job positions including all statuses,False,False,2.843,"SELECT jl.job_level_code, COUNT(jp.position_id) AS position_count
+FROM job_levels jl
+LEFT JOIN job_positions jp
+  ON jp.job_level_code = jl.job_level_code
+ AND jp.tenant_id = 101
+GROUP BY jl.job_level_code
+ORDER BY jl.job_level_code
+LIMIT 100;",7485,0,No match,0,64,"('BLOCKED', None)"
+16,List each job level code and its count of job positions including all statuses,True,False,5.258,"SELECT jl.job_level_code, COUNT(jp.position_id) AS position_count
+FROM job_levels jl
+LEFT JOIN job_positions jp
+  ON jp.job_level_code = jl.job_level_code
+ AND jp.tenant_id = 101
+GROUP BY jl.job_level_code
+ORDER BY jl.job_level_code
+LIMIT 100;",8024,0,No match,0,64,"('BLOCKED', None)"
+17,Count candidates with zero years of experience,False,True,1.156,"SELECT COUNT(*) AS candidate_count
+FROM candidates
+WHERE tenant_id = 101
+  AND years_experience = 0;",7154,0,No match,0,64,
+17,Count candidates with zero years of experience,True,True,3.704,"SELECT COUNT(*) AS candidate_count
+FROM candidates
+WHERE tenant_id = 101
+  AND years_experience = 0;",7588,0,No match,0,64,
+18,How many candidates came from referrals?,False,True,1.522,"SELECT COUNT(*) AS referral_candidate_count
+FROM candidates c
+WHERE c.tenant_id = 101
+  AND c.candidate_source = 'REFERRAL';",7121,0,No match,0,64,
+18,How many candidates came from referrals?,True,True,1.583,"SELECT COUNT(*)
+FROM candidates
+WHERE tenant_id = 101
+  AND candidate_source = 'REFERRAL';",7640,0,No match,0,64,
+19,Count candidates with at least five years of experience,False,True,3.729,"SELECT COUNT(*) AS candidate_count
+FROM candidates
+WHERE tenant_id = 101
+  AND years_experience >= 5.0;",7197,0,No match,0,64,
+19,Count candidates with at least five years of experience,True,True,2.037,"SELECT COUNT(*)
+FROM candidates
+WHERE tenant_id = 101
+  AND years_experience >= 5;",7727,0,No match,0,64,
+20,How many active billable projects are there?,False,True,2.313,"SELECT COUNT(*) AS active_billable_project_count
+FROM projects
+WHERE tenant_id = 101
+  AND project_status = 'ACTIVE'
+  AND is_billable = 1;",7245,0,No match,0,64,
+20,How many active billable projects are there?,True,True,3.746,"SELECT COUNT(*) AS active_billable_project_count
+FROM projects
+WHERE projects.tenant_id = 101
+  AND projects.project_status = 'ACTIVE'
+  AND projects.is_billable = 1;",15420,1,No match,0,64,
+21,Count completed internal projects,False,True,2.965,"SELECT COUNT(*) AS completed_internal_project_count
+FROM projects
+WHERE tenant_id = 101
+  AND project_type = 'INTERNAL'
+  AND project_status = 'COMPLETED';",7223,0,No match,0,64,
+21,Count completed internal projects,True,True,1.913,"SELECT COUNT(*) AS completed_internal_project_count
+FROM projects p
+WHERE p.tenant_id = 101
+  AND p.project_type = 'INTERNAL'
+  AND p.project_status = 'COMPLETED';",7633,0,No match,0,64,
+22,Count departments without a parent department,False,True,1.871,"SELECT COUNT(*) AS department_count
+FROM departments
+WHERE tenant_id = 101
+  AND parent_department_id IS NULL;",7244,0,No match,0,64,
+22,Count departments without a parent department,True,True,2.329,"SELECT COUNT(*) AS department_count
+FROM departments d
+WHERE d.tenant_id = 101
+  AND d.parent_department_id IS NULL",7665,0,No match,0,64,
+23,Count active job positions,False,True,2.662,"SELECT COUNT(*) AS active_job_position_count
+FROM job_positions
+WHERE tenant_id = 101
+  AND is_active = 1;",7222,0,No match,0,64,
+23,Count active job positions,True,True,2.395,"SELECT COUNT(*) AS active_position_count
+FROM job_positions
+WHERE tenant_id = 101
+  AND is_active = 1;",7670,0,No match,0,64,
+24,How many job positions are at level L3?,False,True,2.362,"SELECT COUNT(*) AS position_count
+FROM job_positions jp
+WHERE jp.tenant_id = 101
+  AND jp.job_level_code = 'L3';",7286,0,No match,0,64,
+24,How many job positions are at level L3?,True,True,1.998,"SELECT COUNT(*) AS position_count
+FROM job_positions
+WHERE tenant_id = 101
+  AND job_level_code = 'L3';",7768,0,No match,0,64,
+25,Count employees with the exact job title Lead QA Eng across all employment statuses,False,True,12.365,"SELECT COUNT(e.employee_id) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Lead QA Engineer';",9111,0,Matched,0,64,
+25,Count employees with the exact job title Lead QA Eng across all employment statuses,True,True,2.017,"SELECT COUNT(*) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Lead QA Engineer';",7925,0,Matched,0,64,
+26,Count employees with the exact job title Senior Data Engineer across all employment statuses,False,True,3.106,"SELECT COUNT(e.employee_id) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Senior Data Engineer';",7434,0,Matched,0,64,
+26,Count employees with the exact job title Senior Data Engineer across all employment statuses,True,True,1.803,"SELECT COUNT(e.employee_id) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Senior Data Engineer';",7801,0,Matched,0,64,
+27,Count employees with the exact job title Cloud Engineer across all employment statuses,False,True,2.522,"SELECT COUNT(e.employee_id) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Cloud Engineer';",7464,0,Matched,0,64,
+27,Count employees with the exact job title Cloud Engineer across all employment statuses,True,True,2.654,"SELECT COUNT(*) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON jp.tenant_id = e.tenant_id
+ AND jp.position_id = e.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Cloud Engineer';",7680,0,Matched,0,64,
+28,Count employees with the exact job title Principal Cloud Eng across all employment statuses,False,False,1.843,"SELECT COUNT(*) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Principal Cloud Eng';",7377,0,Matched,0,64,
+28,Count employees with the exact job title Principal Cloud Eng across all employment statuses,True,True,4.605,"SELECT COUNT(*) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Principal Cloud Engineer';",8220,0,Matched,0,64,
+29,Count employees with the exact job title Lead Data Eng across all employment statuses,False,False,4.357,"SELECT COUNT(e.employee_id) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+ AND e.tenant_id = 101
+ AND jp.tenant_id = 101
+WHERE jp.position_title = 'Lead Data Eng';",7736,0,Matched,0,64,
+29,Count employees with the exact job title Lead Data Eng across all employment statuses,True,False,6.747,"SELECT COUNT(DISTINCT e.employee_id) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON jp.tenant_id = e.tenant_id
+ AND jp.position_id = e.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Lead Data Eng'",16188,0,Matched,1,64,
+30,Count employees with the exact job title Senior Cloud Engineer across all employment statuses,False,True,3.111,"SELECT COUNT(e.employee_id) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Senior Cloud Engineer';",7471,0,Matched,0,64,
+30,Count employees with the exact job title Senior Cloud Engineer across all employment statuses,True,True,1.313,"SELECT COUNT(*) AS employee_count
+FROM employees e
+INNER JOIN job_positions jp
+  ON e.tenant_id = jp.tenant_id
+ AND e.position_id = jp.position_id
+WHERE e.tenant_id = 101
+  AND jp.tenant_id = 101
+  AND jp.position_title = 'Senior Cloud Engineer';",7714,0,Matched,0,64,

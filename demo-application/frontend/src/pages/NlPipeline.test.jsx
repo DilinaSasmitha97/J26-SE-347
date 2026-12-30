@@ -1,3 +1,4 @@
+import engineSettings from '../../../engine-defaults.json';
 import React from 'react';
 import { afterEach, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
@@ -115,10 +116,10 @@ it('shows a loading state and the prediction requirement for a forecast question
   expect(within(card()).getByLabelText('Intent').textContent).toBe('Trend analysis');
 });
 
-it('Continue to SQL sends exactly the question and rules, keeps the classification, and context edits do not reclassify', async () => {
+it('Continue to SQL sends the question, rules and engine settings, keeps the classification, and context edits do not reclassify', async () => {
   const fetch = fakeFetch(); vi.stubGlobal('fetch', fetch);
   render(<NlPipeline />); await generate();
-  expect(bodiesFor(fetch, GENERATE)).toEqual([{ question: 'How many employees?', user, policy, rules: null }]);
+  expect(bodiesFor(fetch, GENERATE)).toEqual([{ engineSettings, question: 'How many employees?', user, policy, rules: null }]);
   expect(bodiesFor(fetch, CLASSIFY)).toEqual([{ nl_query: 'How many employees?' }]);
   expect(within(card()).getByText('Single value')).toBeTruthy();
 
@@ -171,7 +172,7 @@ it('rejects an invalid classification, offers Retry, and can continue without cl
 
   fireEvent.click(continueAnywayButton());
   await waitFor(() => expect(screen.getByLabelText('Generated SQL').value).toBe(sql));
-  expect(bodiesFor(fetch, GENERATE)).toEqual([{ question: 'How many employees?', user, policy, rules: null }]);
+  expect(bodiesFor(fetch, GENERATE)).toEqual([{ engineSettings, question: 'How many employees?', user, policy, rules: null }]);
 });
 
 it('sends the original question with edited SQL and invalidates old presentation when SQL changes', async () => {
@@ -232,7 +233,7 @@ it('starts and resets with empty context fields and uses pasted rules without ov
   const rules = { constraints: ['Order by headcount descending.'] };
   fireEvent.change(screen.getByLabelText('NL-to-SQL rules'), { target: { value: JSON.stringify(rules) } });
   await generate();
-  expect(bodiesFor(fetch, GENERATE)).toEqual([{ question: 'How many employees?', user, policy, rules }]);
+  expect(bodiesFor(fetch, GENERATE)).toEqual([{ engineSettings, question: 'How many employees?', user, policy, rules }]);
   expect(screen.getByLabelText('User policy').value).toBe(JSON.stringify(policy));
   expect(screen.getByLabelText('Authenticated user').value).toBe(JSON.stringify(user));
   expect(screen.getByLabelText('NL-to-SQL rules').value).toBe(JSON.stringify(rules));
@@ -567,9 +568,103 @@ it('waits for a directory selection before drafting a contact lookup', async () 
   fireEvent.click(option);
   await screen.findByLabelText('Generated SQL');
   expect(bodiesFor(fetch, GENERATE)[1].selectedRecordId).toBe(18);
+  expect(bodiesFor(fetch, GENERATE)[1].engineSettings).toEqual(bodiesFor(fetch, GENERATE)[0].engineSettings);
   expect(screen.queryByLabelText('Record selection')).toBeNull();
   expect(screen.queryByText(/Current date ·/)).toBeNull();
   expect(screen.getByText(/Directory match · Kasun Perera/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
   await waitFor(() => expect(bodiesFor(fetch, '/api/secure-query')[0].selectedRecordId).toBe(18));
+});
+
+it('keeps disabled context local and marks edited drafts unchecked', async () => {
+  const fetch = fakeFetch();
+  const original = fetch.getMockImplementation();
+  fetch.mockImplementation(async (url,opts) => url === GENERATE
+    ? reply({sql,question:'How many employees?',generation:{metadata:{validation_status:'Passed',is_valid:true,semantic_validation:{status:'Mismatch',errors:['Wrong title filter']}}}})
+    : original(url,opts));
+  vi.stubGlobal('fetch',fetch);
+  render(<NlPipeline/>);
+  fireEvent.click(screen.getByText('Engine configuration'));
+  const editor = screen.getByLabelText('Business context');
+  fireEvent.change(editor, {target:{value:'{"term":"keep this local"}'}});
+  fireEvent.click(screen.getByRole('switch',{name:'Use business context'}));
+  await generate();
+  expect(editor.value).toContain('keep this local');
+  const body = bodiesFor(fetch,GENERATE)[0];
+  expect(body.businessContext).toBeUndefined();
+  expect(body.engineSettings.businessContext).toBe(false);
+  expect(screen.getByText(/Compiler .*Passed/)).toBeTruthy();
+  expect(screen.getByText('Wrong title filter')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('Generated SQL'),{target:{value:sql+' LIMIT 1'}});
+  expect(screen.queryByText('Wrong title filter')).toBeNull();
+  expect(screen.getByText(/Meaning checks: not checked after editing/)).toBeTruthy();
+  expect(screen.getByText(/Not checked .*edited/)).toBeTruthy();
+});
+
+it('shows a separate value picker, preserves the question, and submits only a choice id', async () => {
+  const fetch = fakeFetch();
+  const original=fetch.getMockImplementation();
+  const question='Count employees with exact job title Lead Data Eng';
+  fetch.mockImplementation(async (url,opts)=>{
+    if (url!==GENERATE) return original(url,opts);
+    if (!JSON.parse(opts.body).valueSelections) return reply({
+      status:'NEEDS_SELECTION',kind:'value',name:'Lead Data Eng',message:'Keep it or choose a replacement?',
+      choices:[{id:'a',value:'Lead Data Engineer',table:'job_positions',column:'position_title'},
+        {id:'b',keep:true,value:'Lead Data Eng'}]});
+    return reply({sql,question,generation:{metadata:{labelMatches:[
+      {source:'Lead Data Eng',value:'Lead Data Eng',mode:'literal'}]}}});
+  });
+  vi.stubGlobal('fetch',fetch);
+  render(<NlPipeline/>);
+  fireEvent.change(screen.getByLabelText('User policy'), {target:{value:JSON.stringify(policy)}});
+  fireEvent.change(screen.getByLabelText('Authenticated user'), {target:{value:JSON.stringify(user)}});
+  fireEvent.click(screen.getByText('Engine configuration'));
+  fireEvent.click(screen.getByRole('switch',{name:'Enhanced Accuracy'}));
+  await classify(question);
+  fireEvent.click(continueButton());
+  const picker=await screen.findByLabelText('Value selection');
+  expect(screen.queryByLabelText('Generated SQL')).toBeNull();
+  fireEvent.click(within(picker).getByRole('button',{name:/Keep original/}));
+  await screen.findByLabelText('Generated SQL');
+  const body=bodiesFor(fetch,GENERATE)[1];
+  expect(body.valueSelections).toEqual(['b']);
+  expect(body.engineSettings.enhancedAccuracy).toBe(true);
+  expect(body.question).toBe(question);
+  expect(body.selectedRecordId).toBeUndefined();
+  expect(screen.getByText(/Kept original value/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('switch',{name:'Enhanced Accuracy'}));
+  expect(screen.queryByLabelText('Generated SQL')).toBeNull();
+});
+
+it('holds the final SQL and starts a fresh read cycle only after clarification', async () => {
+  const fetch = fakeFetch();
+  const original = fetch.getMockImplementation();
+  const question = 'Count employees';
+  fetch.mockImplementation(async (url, opts) => {
+    if (url !== GENERATE) return original(url, opts);
+    const q = JSON.parse(opts.body).question;
+    const review = q === question
+      ? {status:'Needs clarification', corrections:2, reviews:3, question:'Which employees?', issue:'Scope unclear'}
+      : {status:'Passed', corrections:0, reviews:1};
+    return reply({sql, question:q, generation:{metadata:{review}}});
+  });
+  vi.stubGlobal('fetch',fetch);
+  render(<NlPipeline/>);
+  fireEvent.change(screen.getByLabelText('User policy'), {target:{value:JSON.stringify(policy)}});
+  fireEvent.change(screen.getByLabelText('Authenticated user'), {target:{value:JSON.stringify(user)}});
+  fireEvent.click(screen.getByText('Engine configuration'));
+  const toggle = screen.getByRole('switch',{name:'Enhanced Accuracy'});
+  if (!toggle.checked) fireEvent.click(toggle);
+  await classify(question);
+  fireEvent.click(continueButton());
+  expect((await screen.findByLabelText('Generated SQL')).readOnly).toBe(true);
+  expect(screen.getByRole('button',{name:/Validate & execute/i}).disabled).toBe(true);
+  expect(bodiesFor(fetch,GENERATE)).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText('Which employees?'), {target:{value:'Only active employees'}});
+  fireEvent.click(screen.getByText('Apply clarification and regenerate'));
+  await screen.findByText(/AI review .*Passed/);
+  expect(bodiesFor(fetch,GENERATE)[1].question).toBe(question+'\nClarification: Only active employees');
+  expect(screen.getByRole('button',{name:/Validate & execute/i}).disabled).toBe(false);
+  fireEvent.change(screen.getByLabelText('Generated SQL'),{target:{value:sql+' LIMIT 1'}});
+  expect(screen.getByText(/AI review .*Not checked after editing/)).toBeTruthy();
 });

@@ -1,0 +1,17 @@
+.engine-panel {margin:14px 0;padding:14px 16px;border:1px solid #d6e3da;border-radius:14px;background:#f8fbf9;color:#18362d;font-size:14px}
+.engine-panel summary {cursor:pointer;font-weight:650}
+.engine-panel small {font-weight:500;color:#50675e}
+.engine-panel summary small {margin-left:10px}
+.engine-groups {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:14px;margin:16px 0 10px}
+.engine-groups fieldset {border:1px solid #dce6e0;border-radius:10px;background:white;margin:0;padding:6px 12px;min-width:0}
+.engine-groups legend {font-weight:650;color:#106546}
+.engine-groups label,.engine-groups fieldset>div {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 0;min-height:36px;font-size:13px;font-weight:500;margin:0}
+.engine-groups label small {display:block}
+.engine-groups strong {font-size:12px;text-align:right;overflow-wrap:anywhere}
+.engine-groups input[role=switch] {appearance:none;flex:none;width:34px;height:20px;border-radius:16px;background:#68776f;cursor:pointer;padding:3px;margin:0;border:none}
+.engine-groups input[role=switch]::after {content:"";display:block;width:14px;height:14px;border-radius:50%;background:white}
+.engine-groups input[role=switch]:checked {background:#107b50}
+.engine-groups input[role=switch]:checked::after {transform:translateX(14px)}
+.engine-groups input[role=switch]:disabled {opacity:.45;cursor:default}
+.engine-groups input[role=switch]:focus-visible {outline:2px solid #164b8a;outline-offset:3px}
+.engine-groups select {width:auto;padding:3px 8px}

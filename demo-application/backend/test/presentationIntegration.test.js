@@ -200,3 +200,17 @@ test('result store enforces expiry, policy changes, identity boundaries and capa
   const latest = save(); time = 11;
   assert.equal(store.get(latest, user, policy), null);
 });
+
+test('unresolved review stops automatic secure execution', async t => {
+  const review = { status:'Needs clarification', question:'Which employees?' };
+  const server = await serve(t, {
+    presentationService: { analyzeQuestion: async () => ({ analysis:null, analysisStatus:'DISABLED' }) },
+    translateQuestion: async () => ({sql, metadata:{review}}),
+    verifySql: async () => assert.fail('Must pause before execution')
+  });
+  const result = await post(server, '/api/secure-query', { ...context(), question:'Count employees',
+    engineSettings:{ enhancedAccuracy:true, grounding:false, recordLookup:false }, execute:true });
+  assert.equal(result.body.status, 'NEEDS_CLARIFICATION');
+  assert.equal(result.body.sql, sql);
+  assert.equal(result.body.executed, false);
+});

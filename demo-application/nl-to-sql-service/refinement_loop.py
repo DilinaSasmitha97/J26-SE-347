@@ -341,6 +341,10 @@ def execute_refinement_loop(
     dialect: Optional[str] = None,
     context_block: str = "",
     resolved_entity: Optional[dict] = None,
+    inspect_schema: bool = True,
+    catalog=None,
+    generate=None,
+    semantic_check=None,
 ) -> Tuple[str, bool, int, Dict[str, Any]]:
     """
     Autonomous Query Refinement Loop (Task 3).
@@ -366,7 +370,12 @@ def execute_refinement_loop(
             if not matches_entity(sql, resolved_entity, active_dialect):
                 expected = f"{resolved_entity['table']}.{resolved_entity['key']} = {resolved_entity['id']}"
                 return False, f"Missing mandatory WHERE predicate {expected}. Use the selected ID.", "ENTITY_MISMATCH"
-            return dry_run_validate(sql, db_conn)
+            compiled = dry_run_validate(sql, db_conn)
+            if compiled[0] and semantic_check:
+                report = semantic_check(sql)
+                if report["errors"]:
+                    return False, " ".join(report["errors"]), "SEMANTIC_MISMATCH"
+            return compiled
 
         is_valid, error_msg, err_type = validate_draft(initial_sql)
         trace("INITIAL SQL VALIDATION", {"sql": initial_sql, "valid": is_valid,
@@ -385,6 +394,9 @@ def execute_refinement_loop(
 
         if is_valid:
             return initial_sql, True, 0, refinement_stats
+
+        if max_attempts == 0:
+            return initial_sql, False, 0, refinement_stats
 
         # Fast Deterministic Syntax Spacing Sanitizer (Compiler-Gated, 0 tokens)
         if err_type == "SYNTAX_ERROR":
@@ -412,10 +424,17 @@ def execute_refinement_loop(
                 
                 # Check for missing entities in cached full schema (<1ms)
                 _, missing_entities = categorize_compiler_error(error_msg)
-                new_ddls = find_missing_schema_entities(missing_entities, full_schema_meta, accumulated_schema)
+                new_ddls = []
+                if inspect_schema and missing_entities:
+                    refinement_stats["inspected"] = True
+                    if catalog:
+                        new_ddls = catalog.inspect_error(error_msg, current_sql, missing_entities)
+                    else:
+                        new_ddls = find_missing_schema_entities(missing_entities, full_schema_meta, accumulated_schema)
                 if new_ddls:
                     supplemental_schema_str += "\n\n" + "\n\n".join(new_ddls)
-                    accumulated_schema += "\n\n" + "\n\n".join(new_ddls)
+                    if not catalog:
+                        accumulated_schema += "\n\n" + "\n\n".join(new_ddls)
                 trace("REFINEMENT SCHEMA EXPANSION", {"attempt": attempt, "missing_entities": missing_entities, "added_schema": new_ddls})
 
                 # Build targeted error-correction prompt
@@ -430,9 +449,13 @@ def execute_refinement_loop(
                     dialect=active_dialect
                 )
 
+                if err_type == "SEMANTIC_MISMATCH":
+                    refine_prompt = refine_prompt.replace("/* Database Compiler Error:", "/* SQL meaning mismatch:").replace(
+                        "Analyze the database compiler error and the schema carefully. Fix the syntax, join, or column reference error.",
+                        "This SQL compiles. Correct the reported mismatch with the request and resolved values. Preserve other filters.")
                 # Query LLM
                 try:
-                    raw_correction, token_stats = llm.call_llm(refine_prompt, retries=2, profiler=profiler)
+                    raw_correction, token_stats = (generate or llm.call_llm)(refine_prompt, retries=2, profiler=profiler)
                     refinement_stats["total_refinement_tokens"] += token_stats.get("total_tokens", 0)
                     refined_sql = clean_sql_output(raw_correction)
                 except Exception as call_err:
@@ -472,4 +495,4 @@ def execute_refinement_loop(
 
         # Reached max attempts without healing
         log_step(f"Refinement loop exhausted {max_attempts} attempts without healing.", level="WARN")
-        return current_sql, False, max_attempts, refinement_stats
+        return current_sql, False, refinement_stats["refinement_attempts"], refinement_stats

@@ -1,3 +1,4 @@
+import { EnginePanel, EngineReport, useEngineSettings } from './EnginePanel';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../App.jsx';
@@ -528,6 +529,7 @@ export default function NlPipeline() {
   const [question, setQuestion] = useState(SAMPLE_QUESTION);
   const [policyText, setPolicyText] = useState('');
   const [userText, setUserText] = useState('');
+  const engine = useEngineSettings();
   const [businessText, setBusinessText] = useState('');
   const [rulesText, setRulesText] = useState('');
   const [files, setFiles] = useState({ policy: '', user: '', rules: '', business: '' });
@@ -618,8 +620,13 @@ export default function NlPipeline() {
   const currentWriteIntent = writeIntent?.question === trimmedQuestion && writeIntent.result?.isWrite ? writeIntent.result : null;
   const writeMode = generated?.mode === 'WRITE';
 
-  const classifyQuestion = async () => {
-    const q = trimmedQuestion;
+  const [answer, setAnswer] = useState('');
+  const review = !writeMode && generated?.metadata.review;
+  const paused = Boolean(review && review.status !== 'Passed');
+  const clarified = trimmedQuestion + '\nClarification: ' + answer.trim();
+
+  const classifyQuestion = async (restart) => {
+    const q = typeof restart === 'string' ? restart : trimmedQuestion;
     if (busy || classifying) return;
     if (!q || q.length > MAX_QUESTION_CHARS) {
       log('STEP 1', 'error', !q ? 'Natural language question is empty.' : `Question is ${q.length} characters; the limit is ${MAX_QUESTION_CHARS}.`);
@@ -661,6 +668,9 @@ export default function NlPipeline() {
       return;
     }
     setClassification({ status: 'ready', question: q, result: res.data, error: null });
+    if (typeof restart === 'string') {
+      return generateSql({ fresh: res.data });
+    }
     log('INTENT', 'success', `Question classified in ${res.ms} ms: intent ${INTENT_LABELS[res.data.intent]}; formats ${res.data.presentation_types.map((type) => PRESENTATION_TYPE_LABELS[type]).join(', ')}; prediction needed: ${res.data.prediction_needed ? 'yes' : 'no'}.`, res.data);
     log('STEP 1', 'info', 'Review the classification, then click Continue to SQL.');
   };
@@ -692,20 +702,23 @@ export default function NlPipeline() {
   // ---- Step 1b: generate an editable draft without executing it -----------
   // Runs on Continue to SQL, or on Continue without classification after a
   // failed classification. The classification is never added to the request.
-  const generateSql = async ({ withoutClassification = false, selectedRecordId } = {}) => {
+  const generateSql = async ({ fresh, withoutClassification = false, selectedRecordId, valueSelections } = {}) => {
     const writing = Boolean(currentWriteIntent);
-    if (busy || !(writing || classified || (withoutClassification && classificationFailed))) return;
+    if (busy || !(fresh || writing || classified || (withoutClassification && classificationFailed))) return;
     setLookup(null);
     setGenerated(null); setSql(''); setGenError(null);
     clearVerification();
     if (withoutClassification && !writing) log('INTENT', 'warn', 'Continuing to SQL generation without a classification for this question.');
     log('STEP 1', 'info', 'Continue to SQL clicked. Validating the question and the JSON inputs.');
 
-    const q = question.trim();
+    setAnswer('');
+    const classificationResult = fresh || currentClassification.result;
+    const q = fresh?.nl_query || question.trim();
     const policy = parseObject('User policy', policyText);
     const user = parseObject('Authenticated user', userText);
     const rules = rulesText.trim() ? parseObject('NL-to-SQL rules', rulesText) : { value: null };
-    const business = businessText.trim() ? parseObject('Business context', businessText) : {};
+    const settings = selectedRecordId != null || valueSelections ? lookup.settings : engine.settings;
+    const business = (writing || settings.businessContext) && businessText.trim() ? parseObject('Business context', businessText) : {};
     const problems = [
       business.error,
       !q && 'Natural language question is empty.',
@@ -731,18 +744,19 @@ export default function NlPipeline() {
     log('NL-TO-SQL', 'info', 'The question, optional business context and NL-to-SQL rules are forwarded to the SQL service. The gateway keeps user and policy context for validation and execution.');
 
     setGenState('loading');
-    const body = { question: q, user: u, policy: policy.value, rules: rules.value, ...(business.value && { businessContext: business.value }), selectedRecordId };
+    const body = { question: q, user: u, policy: policy.value, rules: rules.value, ...(business.value && { businessContext: business.value }), ...(!writing && { engineSettings: settings, valueSelections }), selectedRecordId };
     log('NL-TO-SQL', 'info', 'POST /api/generate-sql → backend gateway. Generate a SQL draft for review before validation and execution.', body);
-    const res = await postJson(GENERATE_SQL_URL, body, PIPELINE_TIMEOUT_MS);
+    const timeout = !writing && settings.enhancedAccuracy ? 250000 : PIPELINE_TIMEOUT_MS;
+    const res = await postJson(GENERATE_SQL_URL, body, timeout);
 
     if (res.ok && res.data?.status === 'NEEDS_SELECTION') {
-      setLookup({ ...res.data, withoutClassification });
+      setLookup({ ...res.data, withoutClassification, settings, valueSelections: valueSelections || [] });
       setGenState('idle');
       log('LOOKUP', 'info', res.data.message);
       return;
     }
     if (!res.ok || !res.data?.sql) {
-      const message = describeError(res, PIPELINE_TIMEOUT_MS);
+      const message = describeError(res, timeout);
       log('PIPELINE', 'error', `Secure generation failed after ${res.ms} ms: ${message}`, res.data || undefined);
       if (res.status === 0 || !res.data) log('PIPELINE', 'info', 'Start the Node backend and NL-to-SQL service, then retry.');
       setGenState('fail');
@@ -759,10 +773,12 @@ export default function NlPipeline() {
     setGenerated({ sql: predicted, metadata, ms: res.ms, question: pipeline.question, userId: u.userId, context: { user: u, policy: policy.value, rules: rules.value }, injectedRules: pipeline.generation?.injectedRules,
       mode: isWrite ? 'WRITE' : 'READ', operationIntent: pipeline.operationIntent || null,
       // Kept apart from the SQL request; used only to present the executed result.
-      classification: isWrite || withoutClassification || !currentClassification.result ? null : { intent: currentClassification.result.intent, presentation_types: [...currentClassification.result.presentation_types], prediction_needed: currentClassification.result.prediction_needed } });
+      classification: isWrite || withoutClassification || !classificationResult ? null : { intent: classificationResult.intent, presentation_types: [...classificationResult.presentation_types], prediction_needed: classificationResult.prediction_needed } });
     setSql(predicted);
     setGenState('pass');
-    log('STEP 2', 'info', isWrite
+    if (metadata.review && metadata.review.status !== 'Passed') {
+      log('STEP 2', 'warn', metadata.review.issue || metadata.review.status);
+    } else log('STEP 2', 'info', isWrite
       ? 'Review or edit the data change, then click Check permission & simulate. Nothing is written until a higher role approves it.'
       : 'Review or edit the generated SQL, then click Validate & execute. Security and policy checks will run on the SQL in the editor before execution.');
     setTimeout(() => step2Ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
@@ -950,7 +966,7 @@ export default function NlPipeline() {
 
   // ---- Step 2: revalidate, execute read-only, classify and mask ------------
   const verifySql = async () => {
-    if (busy || !generated || !sql.trim()) return;
+    if (paused || busy || !generated || !sql.trim()) return;
     clearVerification();
     const policy = parseObject('User policy', policyText);
     const user = parseObject('Authenticated user', userText);
@@ -979,6 +995,7 @@ export default function NlPipeline() {
       sql: sql.trim(),
       question: generated.question,
       selectedRecordId: generated.metadata.resolvedRecord?.id,
+      ...(generated.metadata.settings?.recordLookup === false && { engineSettings: {recordLookup:false} }),
       ...context,
       execute: true,
       ...(forForecast ? { purpose: 'prediction' } : {})
@@ -1096,7 +1113,7 @@ export default function NlPipeline() {
               <label className="pl-label" htmlFor="pl-question">Natural language question</label>
               <textarea id="pl-question" className="pl-question" value={question} maxLength={MAX_QUESTION_CHARS} disabled={busy}
                 onChange={(event) => changeQuestion(event.target.value)} placeholder="e.g. Show employees who joined this year" />
-              <p className="pl-muted">SQL generation uses relevant definitions from D and the server date for relative periods. Review them with the generated SQL.</p>
+              <p className="pl-muted">When enabled, SQL generation uses relevant definitions from D and the server date for relative periods. Review them with the generated SQL.</p>
               <div className="pl-counter">{question.length} / {MAX_QUESTION_CHARS}</div>
               <div className="vp-examples" aria-label="Example questions">
                 {["Show me Kasun's work phone", 'How many new hires joined my department last month?', 'How many employees are in my department?', 'Give me the gender distribution in my company', 'List employee names and work emails in my department', 'Chart monthly new hires in my department and forecast the next 3 months', 'Update the last name of employee 100003 to Perera'].map((example) =>
@@ -1105,21 +1122,36 @@ export default function NlPipeline() {
 
               <div className="pl-json-grid">
                 <JsonUpload number="A" icon="file" title="User policy" description="Paste the policy to apply to this query"
-                  text={policyText} onText={(value) => { setPolicyText(value); setLookup(null); generated?.metadata.resolvedRecord ? invalidateDraft() : clearVerification(); }} onFormat={setPolicyText} fileName={files.policy} onFileName={setFile('policy')} log={log} disabled={busy} />
+                  text={policyText} onText={(value) => { setPolicyText(value); setLookup(null); (generated?.metadata.review || generated?.metadata.resolvedRecord || generated?.metadata.labelMatches?.length) ? invalidateDraft() : clearVerification(); }} onFormat={setPolicyText} fileName={files.policy} onFileName={setFile('policy')} log={log} disabled={busy} />
                 <JsonUpload number="B" icon="user" title="Authenticated user" description="Paste the identity claims used to resolve policy filters"
-                  text={userText} onText={(value) => { setUserText(value); setLookup(null); generated?.metadata.resolvedRecord ? invalidateDraft() : clearVerification(); }} onFormat={setUserText} fileName={files.user} onFileName={setFile('user')} log={log} disabled={busy} />
+                  text={userText} onText={(value) => { setUserText(value); setLookup(null); (generated?.metadata.review || generated?.metadata.resolvedRecord || generated?.metadata.labelMatches?.length) ? invalidateDraft() : clearVerification(); }} onFormat={setUserText} fileName={files.user} onFileName={setFile('user')} log={log} disabled={busy} />
                 <JsonUpload number="C" icon="code" title="NL-to-SQL rules" description="Optional additional instructions for SQL generation"
                   text={rulesText} onText={(value) => { setRulesText(value); invalidateDraft(); }} onFormat={setRulesText} fileName={files.rules} onFileName={setFile('rules')} log={log} disabled={busy} optional />
-                <JsonUpload number="D" icon="file" title="Business context" description={'Sent with each draft until cleared. Example: {"glossary":{"OT":"Overtime"},"currency":"LKR"}'}
+                <JsonUpload number="D" icon="file" title="Business context" description={'Applied when business context is enabled. Example: {"glossary":{"OT":"Overtime"},"currency":"LKR"}'}
                   text={businessText} onText={(value) => { setBusinessText(value); invalidateDraft(); }} onFormat={setBusinessText} fileName={files.business} onFileName={setFile('business')} log={log} disabled={busy} optional />
               </div>
 
+              {!currentWriteIntent && <EnginePanel engine={engine} disabled={busy} onChange={invalidateDraft} />}
               {currentWriteIntent
                 ? <WriteIntentCard intent={currentWriteIntent} />
                 : <IntentClassificationCard status={currentClassification.status} result={currentClassification.result}
                   error={currentClassification.error} onRetry={classifyQuestion} disabled={busy} />}
 
-              {lookup && (
+              {lookup?.kind === 'value' ? (
+                <section className="pl-lookup" aria-label="Value selection" aria-live="polite">
+                  <strong>{lookup.message}</strong>
+                  <p>Requested value: {lookup.name}</p>
+                  {lookup.choices.map(choice => (
+                    <button key={choice.id} type="button" disabled={busy}
+                      onClick={() => generateSql({ withoutClassification: lookup.withoutClassification,
+                        valueSelections: [...lookup.valueSelections, choice.id] })}>
+                      <strong>{choice.keep ? 'Keep original: ' : ''}{choice.value}</strong>
+                      <span>{choice.keep ? 'May return zero rows' : choice.table + '.' + choice.column}</span>
+                    </button>
+                  ))}
+                  <small>Choose a value for the SQL draft or edit your question. No query will run automatically.</small>
+                </section>
+              ) : lookup && (
                 <section className="pl-lookup" aria-label="Record selection" aria-live="polite">
                   <strong>{lookup.message}</strong>
                   <p>Search for “{lookup.name}” · {lookup.field}</p>
@@ -1187,9 +1219,57 @@ export default function NlPipeline() {
                     )}
                     <span>{generated.metadata.total_tokens ?? '?'} tokens</span>
                     <span>Refinements: {generated.metadata.refinement_attempts ?? 0}</span>
-                    <span className={generated.metadata.is_valid === false ? 'bad' : 'ok'}>Engine valid: {generated.metadata.is_valid === false ? 'no' : 'yes'}</span>
-                    {generated.metadata.healed && <span className="ok">Self-healed</span>}
+                    {writeMode
+                      ? <span className={generated.metadata.is_valid === false ? 'bad' : 'ok'}>Engine valid: {generated.metadata.is_valid === false ? 'no' : 'yes'}</span>
+                      : <span className={sql !== generated.sql ? '' : generated.metadata.is_valid === false ? 'bad' : generated.metadata.is_valid === true ? 'ok' : ''}>
+                          Compiler · {sql !== generated.sql ? 'Not checked (edited)' : generated.metadata.validation_status ??
+                            (generated.metadata.is_valid === true ? 'Passed' : generated.metadata.is_valid === false ? 'Failed' : 'Not checked')}
+                        </span>}
+                    {sql === generated.sql && generated.metadata.healed && <span className="ok">Self-healed</span>}
                   </div>
+                  {review && <section className="pl-lookup" aria-label="Independent SQL review" aria-live="polite">
+                    <strong>AI review &middot; {sql === generated.sql ? review.status : 'Not checked after editing'}</strong>
+                    {sql === generated.sql && <>
+                      <p>Reviewer corrections: {review.corrections ?? 0} / 2 &middot; {review.reviews ?? 0} reviews &middot; {review.tokens ?? 0} tokens &middot; {review.elapsed_ms ?? 0} ms</p>
+                      {review.reasons?.map((reason, i) => <p key={i}>Correction {i+1} - {reason}</p>)}
+                      {review.issue && <p>{review.issue}</p>}
+                      {paused && review.question && <>
+                        <label className="pl-label" htmlFor="review-answer">{review.question}</label>
+                        <textarea id="review-answer" rows={2} value={answer} disabled={busy}
+                          placeholder="State the full requirement, for example, count only active employees."
+                          onChange={e => setAnswer(e.target.value)} />
+                        <p>Submit to add your answer to the question and start a new review. The SQL below has not run.</p>
+                        {clarified.length > MAX_QUESTION_CHARS && <p>Shorten the question and answer to {MAX_QUESTION_CHARS} characters.</p>}
+                        <button type="button" className="verify-button"
+                          disabled={busy || !answer.trim() || clarified.length > MAX_QUESTION_CHARS}
+                          onClick={() => { setQuestion(clarified); classifyQuestion(clarified); }}>
+                          Apply clarification and regenerate
+                        </button>
+                      </>}
+                    </>}
+                  </section>}
+                  {!writeMode && generated.metadata.semantic_validation && (
+                    <section aria-label="SQL meaning checks" aria-live="polite">
+                      {sql !== generated.sql ? <p>Meaning checks: not checked after editing</p> : <>
+                        <strong>Meaning checks: {generated.metadata.semantic_validation.status}</strong>
+                        {generated.metadata.semantic_validation.checked?.length > 0 &&
+                          <p>{generated.metadata.semantic_validation.checked.join(' / ')}</p>}
+                        {generated.metadata.semantic_validation.errors?.map(issue =>
+                          <div key={issue} className="pl-banner fail">{issue}</div>)}
+                        {generated.metadata.semantic_validation.skipped?.map(reason =>
+                          <p key={reason} className="pl-muted">{reason}</p>)}
+                      </>}
+                    </section>
+                  )}
+                  {generated.metadata.schema_fallback && <p role="status">Schema discovery ran automatically because the full prompt exceeded the available context.</p>}
+                  {!writeMode && sql === generated.sql && generated.metadata.labelMatches?.map((match,i) => (
+                    <p key={i} className="pl-muted">
+                      {({matched:'Matched', expanded:'Expanded', selected:'Selected', literal:'Kept original'})[match.mode]} value
+                      {' '}{match.source}{match.source !== match.value && <> &rarr; <strong>{match.value}</strong></>}
+                      {match.table && ' (' + match.table + '.' + match.column + ')'}
+                    </p>
+                  ))}
+                  {!writeMode && <EngineReport metadata={generated.metadata} edited={sql !== generated.sql} />}
                   {Object.keys(generated.metadata.generation_context || {}).length > 0 && (
                     <section aria-label="SQL generation context">
                       <strong>Context sent to the model</strong>
@@ -1205,11 +1285,11 @@ export default function NlPipeline() {
                     </section>
                   )}
                   {generated.injectedRules && <details><summary>NL-to-SQL rules sent</summary><pre>{typeof generated.injectedRules === 'string' ? generated.injectedRules : pretty(generated.injectedRules)}</pre></details>}
-                  <p className="pl-muted">{writeMode
+                  <p className="pl-muted">{paused ? "Execution paused pending review." : writeMode
                     ? 'This statement is never run directly. The gateway checks your role permission, adds tenant and row scope, simulates it in a rolled-back transaction and shows you the affected rows before anything is sent for approval.'
                     : 'For testing, change User policy or Authenticated user above, then click Validate & execute again. The SQL stays in the editor; each run uses the current JSON and replaces the previous results.'}</p>
                   <label className="pl-label" htmlFor="pl-sql">{writeMode ? 'Data change SQL to check and simulate' : 'SQL to validate and execute'}</label>
-                  <textarea id="pl-sql" ref={sqlBox} rows={1} className="code-input sql-input pl-sql-autosize" value={sql} spellCheck="false" aria-label="Generated SQL" disabled={busy}
+                  <textarea id="pl-sql" ref={sqlBox} rows={1} className="code-input sql-input pl-sql-autosize" value={sql} spellCheck="false" aria-label="Generated SQL" readOnly={paused} disabled={busy}
                     onChange={(event) => { setSql(event.target.value); clearVerification(); }} />
                   {sql.trim() !== generated.sql.trim() && (
                     <p className="pl-muted">SQL edited. Your changes will be validated before execution.</p>
@@ -1239,7 +1319,7 @@ export default function NlPipeline() {
                   <span className="pl-muted">Validate SQL, repair supported tenant restrictions, verify the final query and return masked results.</span>
                   <div className="pl-actions-right">
                     <AiAnswerToggle enabled={aiAnswerOn} onChange={changeAiAnswer} />
-                    <button className="verify-button" type="button" onClick={verifySql} disabled={busy || !generated || !sql.trim()}>
+                    <button className="verify-button" type="button" onClick={verifySql} disabled={paused || busy || !generated || !sql.trim()}>
                       <Icon name="shield" size={17} /> {verifyState === 'loading' ? 'Validating & executing…' : 'Validate & execute'}
                     </button>
                   </div>

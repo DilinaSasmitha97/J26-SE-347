@@ -8,10 +8,13 @@ from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
 import main
+from engine_settings import EngineSettings, effective
 from resolved_entity import ResolvedEntity, matches_entity
 import llm
 import schema_extractor
 import database
+import read_catalog
+import refinement_loop
 from profiler import begin_trace, end_trace, trace
 
 # Load environment variables
@@ -45,6 +48,10 @@ def verify_entity(req: EntityCheck):
 
 
 class TranslateRequest(BaseModel):
+    value_matches: list[dict[str, str]] = Field(default_factory=list, max_length=4)
+    engine_settings: Optional[EngineSettings] = None
+    allowed_tables: Optional[list[str]] = None
+    denied_columns: Optional[list[str]] = None
     resolved_entity: Optional[ResolvedEntity] = None
     business_context: Optional[dict[str, Any]] = None
     user_query: str = Field(..., description="Natural language question from the user", example="List all active employees and their departments")
@@ -162,7 +169,21 @@ def translate_query(req: TranslateRequest):
         trace("RULES FOR ENGINE PROMPT", rules_text)
         # Load default multi-tenant HR schema if caller didn't supply custom DDL
         schema_meta = req.schema_meta
-        if not schema_meta:
+        settings = effective(req.engine_settings) if req.engine_settings else None
+        catalog = None
+        cache_status = None
+        if settings and not schema_meta:
+            # A configured MySQL outage must never silently select another database.
+            if req.db_id != "nemsuerp" and os.getenv("DB_TYPE") != "sqlserver" and (
+                    os.getenv("DB_TYPE") == "mysql" or os.getenv("MYSQL_HOST")):
+                conn = database.get_mysql_connection()
+            else:
+                conn = database.get_db_connection(db_id=req.db_id)
+            catalog, cache_status = read_catalog.load(conn, refinement_loop.connection_dialect(conn),
+                                                     req.allowed_tables, req.denied_columns, settings["cache"],
+                                                     enhanced=settings["enhancedAccuracy"])
+            schema_meta = catalog.render(catalog.tables, False)
+        elif not schema_meta:
             schema_meta = database.get_cached_or_live_schema(db_id=req.db_id)
             # Connect so the refinement loop gets a real compiler dry-run (EXPLAIN,
             # nothing is executed). Without a connection it can only check that the
@@ -176,6 +197,8 @@ def translate_query(req: TranslateRequest):
         trace("SCHEMA SOURCE", {"db_id": req.db_id, "caller_supplied_schema": bool(req.schema_meta), "compiler_connection": conn is not None})
 
         sql, token_stats = main.translate(
+            catalog=catalog, cache_status=cache_status, value_matches=req.value_matches,
+            settings=settings, use_exemplars=False,
             nl_query=req.user_query,
             schema_meta=schema_meta,
             business_context=req.business_context,

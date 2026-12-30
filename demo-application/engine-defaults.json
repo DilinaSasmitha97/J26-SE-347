@@ -1,0 +1,18 @@
+{
+  "enhancedAccuracy": false,
+  "cache": true,
+  "compression": true,
+  "ranking": true,
+  "reorder": true,
+  "pruning": false,
+  "recordLookup": true,
+  "grounding": true,
+  "relationships": true,
+  "businessContext": true,
+  "dynamicDate": true,
+  "tools": true,
+  "validation": true,
+  "inspection": true,
+  "refinement": true,
+  "maxRetries": 2
+}

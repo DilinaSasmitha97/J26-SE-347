@@ -87,4 +87,4 @@ async function directoryRows({ spec, name, details, descriptive, user, policy, v
   return result.rows;
 }
 
-module.exports = { directoryRows, MAX_CANDIDATES };
+module.exports = { directoryRows, MAX_CANDIDATES, bindSearch };

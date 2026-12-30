@@ -86,7 +86,7 @@ def get_client():
         raise ValueError(f"Unsupported LLM_PROVIDER: {current_provider}")
 
 
-def call_llm(prompt_string: str, retries: int = 3, profiler=None) -> tuple[str, dict]:
+def call_llm(prompt_string: str, retries: int = 3, profiler=None, discovery=None, system=None) -> tuple[str, dict]:
     """
     Executes an LLM request with automatic retry-on-failure and exact token usage tracking.
     
@@ -111,11 +111,15 @@ def call_llm(prompt_string: str, retries: int = 3, profiler=None) -> tuple[str, 
         active_model = os.getenv("OPENAI_MODEL", OPENAI_MODEL)
     else:
         active_model = "default-model"
+    if system and current_provider == "gemini":
+        prompt_string = system + "\n" + prompt_string
     messages = [
-        {"role": "system", "content": "You are an expert database assistant. Your goal is to generate accurate, syntactically valid SQL queries adhering strictly to the provided database schema."},
+        {"role": "system", "content": system or "You are an expert database assistant. Your goal is to generate accurate, syntactically valid SQL queries adhering strictly to the provided database schema."},
         {"role": "user", "content": prompt_string}
     ]
     
+    if discovery:
+        return discovery.complete(client, active_model, messages)
     attempt = 0
     while True:
         attempt += 1
@@ -171,15 +175,12 @@ def call_llm(prompt_string: str, retries: int = 3, profiler=None) -> tuple[str, 
             trace("LLM ATTEMPT ERROR", {"attempt": attempt, "provider": current_provider, "model": active_model, "error": str(e)})
             err_msg = str(e)
             log_step(f"LLM Call attempt {attempt} failed: {e}", level="WARN")
-            # If rate limited (429), pause 15 seconds and retry same sample indefinitely until success
+            if attempt >= retries:
+                raise
             if "429" in err_msg or "rate_limit" in err_msg or "too_many_requests" in err_msg:
-                log_step("    [RATE-LIMIT 429] Waiting 15s before retrying same query sample...", level="WARN")
+                log_step("    [RATE-LIMIT 429] Waiting 15s before retrying...", level="WARN")
                 time.sleep(15.0)
             else:
-                # If non-rate-limit error (e.g. fatal syntax), max 3 attempts then re-raise
-                if attempt >= retries:
-                    log_step(f"All {retries} attempts failed for LLM Call.", level="ERROR")
-                    raise e
                 time.sleep(2.0)
             
     raise RuntimeError("LLM execution failed after retries.")

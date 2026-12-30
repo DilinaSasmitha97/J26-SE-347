@@ -178,6 +178,9 @@ async function unavailableWriteEngine() {
     'Data modification needs the MySQL (InnoDB) database so it can be simulated in a rolled-back transaction. DB_TYPE=sqlite is read-only.', 503);
 }
 
+const { invalidChoice } = require('./services/labelResolution');
+const { groundValues } = require('./services/valueGrounding');
+const { engineSettings } = require('./services/engineSettings');
 const { resolveLookup } = require('./services/recordLookup');
 
 function createApp(dependencies = {}) {
@@ -195,9 +198,35 @@ function createApp(dependencies = {}) {
     verify: verifyQuery, execute: runMaskedQuery
   });
   async function readDraft(question, body, context) {
-    const lookup = await identify(question, body, context);
+    const settings = engineSettings(body.engineSettings);
+    const lookup = settings.recordLookup || body.selectedRecordId != null
+      ? await identify(question, body, context) : null;
+    if (body.valueSelections !== undefined && (!settings.enhancedAccuracy || !settings.grounding || lookup ||
+        !Array.isArray(body.valueSelections) || !body.valueSelections.length)) invalidChoice();
     if (lookup?.status === 'NEEDS_SELECTION') return lookup;
-    const draft = await translateRead(question, context.rules, body.businessContext, lookup?.entity);
+    if (body.engineSettings === undefined) {
+      // Older clients retain their wire contract and selected-record checks.
+      return confirmDraft(await translateRead(question, context.rules, body.businessContext, lookup?.entity), lookup);
+    }
+    const grounding = settings.grounding && !lookup
+      ? await groundValues({question,enhanced:settings.enhancedAccuracy,selections:body.valueSelections,policy:context.effectivePolicy,user:context.user,verify:verifyQuery,execute:runMaskedQuery})
+      : {status: settings.grounding ? 'Confirmed record' : 'Off', matches:[]};
+    if (grounding.status === 'NEEDS_SELECTION') return grounding;
+    if (body.valueSelections && !grounding.matches.some(m=>m.mode==='selected' || m.mode==='literal')) invalidChoice();
+    const draft = await translateRead(question, context.rules, settings.businessContext ? body.businessContext : undefined,
+      lookup?.entity, settings, context.effectivePolicy, grounding.matches);
+    if (settings.enhancedAccuracy && !draft.metadata?.review?.status) {
+      draft.metadata = { ...draft.metadata, review: { status: 'Unavailable', issue: 'Review missing. Check the SQL service version.' } };
+    }
+    draft.metadata = { ...draft.metadata,
+      ...(settings.enhancedAccuracy && {labelMatches:grounding.matches.filter(m=>m.mode)}),
+      stages: { ...draft.metadata?.stages,
+      recordLookup: lookup ? 'Confirmed' : settings.recordLookup ? 'Not applicable' : 'Off',
+      grounding: grounding.status } };
+    return confirmDraft(draft, lookup);
+  }
+
+  function confirmDraft(draft, lookup) {
     if (!lookup) return draft;
     const confirmed = draft.metadata?.generation_context?.resolved_entity;
     if (!confirmed || ['table', 'key', 'id'].some(key => confirmed[key] !== lookup.entity[key])) {
@@ -469,6 +498,11 @@ function createApp(dependencies = {}) {
       }
       const generation = suppliedSql ? null : await readDraft(question, req.body, context.value);
       if (generation?.status === 'NEEDS_SELECTION') return res.json(generation);
+      const review = generation?.metadata?.review;
+      if (review && review.status !== 'Passed') {
+        return res.json({ status: review.question ? 'NEEDS_CLARIFICATION' : 'REVIEW_UNAVAILABLE',
+          question, generation, sql: generation.sql, executed: false });
+      }
       const sql = suppliedSql || generation.sql;
       let decision = await verifyQuery({ policy: effectivePolicy, user, sql, dialect: 'mysql', repairTenant: true });
       if (decision.passed && (!VERIFIED.has(decision.tenantRewrite?.status)
@@ -481,7 +515,8 @@ function createApp(dependencies = {}) {
       if (decision.passed && question) {
         // Re-resolve supplied drafts against the current policy before checking the
         // final SQL, which can differ after edits and tenant rewriting.
-        const lookup = suppliedSql ? await identify(question, req.body, context.value) : null;
+        const recheckRecord = req.body.selectedRecordId != null || req.body.engineSettings?.recordLookup !== false;
+        const lookup = suppliedSql && recheckRecord ? await identify(question, req.body, context.value) : null;
         const entity = lookup?.entity || generation?.metadata?.generation_context?.resolved_entity;
         if (lookup?.status === 'NEEDS_SELECTION' || (entity && !await checkEntity(decision.finalSql, entity))) {
           throw new SecureQueryError('ENTITY_MISMATCH', 'Final SQL does not confirm the selected record. Generate a new draft.', 409);

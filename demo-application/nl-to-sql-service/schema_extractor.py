@@ -253,5 +253,11 @@ def extract_minimal_schema(question: str, full_ddl: str, top_k: int = 3, profile
     return _extractor_instance.extract_minimal_schema(question, full_ddl, top_k=top_k, profiler=profiler, protected_tables=protected_tables)
 
 
+def rank_tables(question, tables):
+    """Pure internal ordering. Stable ties keep the original catalog order."""
+    scores = _extractor_instance._calculate_semantic_scores(question, tables)
+    return sorted(tables, key=scores.get, reverse=True)
+
+
 def focused_schema(ddl, required):
     return _extractor_instance.focused_schema(ddl, required)

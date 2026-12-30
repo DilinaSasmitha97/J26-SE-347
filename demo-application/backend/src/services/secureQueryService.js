@@ -88,7 +88,7 @@ function policyToInjectedRules(policy) {
   return lines.join('\n');
 }
 
-async function translateQuestion(question, rules = null, businessContext, entity) {
+async function translateQuestion(question, rules = null, businessContext, entity, settings, policy, matches) {
   const url = process.env.NL_SERVICE_URL || DEFAULT_NL_SERVICE_URL;
   let response;
   try {
@@ -97,9 +97,10 @@ async function translateQuestion(question, rules = null, businessContext, entity
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         user_query: question, resolved_entity: entity,
-        business_context: businessContext, injected_rules: rules
+        business_context: businessContext, injected_rules: rules,
+        value_matches: matches, engine_settings: settings, allowed_tables: policy?.allowedTables, denied_columns: policy?.deniedColumns
       }),
-      signal: AbortSignal.timeout(Number(process.env.NL_SERVICE_TIMEOUT_MS || 120000))
+      signal: AbortSignal.timeout(Number(process.env.NL_SERVICE_TIMEOUT_MS || (settings?.enhancedAccuracy ? 240000 : 120000)))
     });
   } catch (error) {
     throw new SecureQueryError(
