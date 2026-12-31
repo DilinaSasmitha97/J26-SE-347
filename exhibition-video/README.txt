@@ -46,3 +46,10 @@ Run node test7.cjs with full-product on port 3210 to test seven saved response s
 
 VOICE REPLACEMENT
 Save eight voice-only WAV or MP3 files named 01 through 08 under your Windows home folder in Videos/AlphaVoice. Group the timed lines in V7-script.md into sections starting at 3, 16.4, 24.4, 38.55, 57.6, 77.5, 88 and 106.55 seconds. Target 12.4, 7.5, 12.9, 17.55, 17.6, 9.7, 16.7 and 12.4 seconds respectively. Run python exhibition-video/replace-voice.py from the repository root. Requires numpy, imageio-ffmpeg and the local original music-120s-41f93c8e463f.wav (excluded from Git). The replacement is saved beside the clips. Rename that output before another pass. Original video is copied and verified without re-encoding. Check final audio and captions by ear before using the replacement.
+
+TRUSTQL VERSION 8 | Videos/TrustQL-V8/TrustQL.mp4
+Open Play-TrustQL.html from that folder for optional English subtitles. Keep it beside the film. TrustQL.srt is the standalone subtitle file. The original V7 film remains separate.
+
+Run v8.cmd from this folder to render again using the existing captures. Use v8.cmd recapture to rebuild the full-product frontend and refresh the shots in Edge first. The original timing and verified sample responses from V7 are used. For brand changes update full-product/brand.json and the SVG, and check the reverse mark in capture8.cjs against the new colors before recording. The four explanations retain V7's distinction between live interface replays, same-organization role comparisons and illustrative animations.
+
+v8.py audio uses the eight original MP3s from Downloads/ElevenLabs_Creative_Agent_Generations.zip and the original score music-120s-41f93c8e463f.wav. Keep those files locally. Pauses are adjusted between sentences, preserving the spoken pace. v8.py finish combines the existing picture and mix in Videos/TrustQL-V8/work. Run node playcheck8.cjs to check local playback. No upload is performed.
