@@ -1,4 +1,5 @@
-import engineSettings from '../../../engine-defaults.json';
+import baseSettings from '../../../engine-defaults.json';
+const engineSettings = {...baseSettings, enhancedAccuracy:true};
 import React from 'react';
 import { afterEach, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
@@ -626,7 +627,7 @@ it('shows a separate value picker, preserves the question, and submits only a ch
   fireEvent.change(screen.getByLabelText('User policy'), {target:{value:JSON.stringify(policy)}});
   fireEvent.change(screen.getByLabelText('Authenticated user'), {target:{value:JSON.stringify(user)}});
   fireEvent.click(screen.getByText('Engine configuration'));
-  fireEvent.click(screen.getByRole('switch',{name:'Enhanced Accuracy'}));
+  expect(screen.getByRole('switch',{name:'Enhanced Accuracy'}).checked).toBe(true);
   await classify(question);
   fireEvent.click(continueButton());
   const picker=await screen.findByLabelText('Value selection');
@@ -653,7 +654,7 @@ it('holds the final SQL and starts a fresh read cycle only after clarification',
     const review = q === question
       ? {status:'Needs clarification', corrections:2, reviews:3, question:'Which employees?', issue:'Scope unclear'}
       : {status:'Passed', corrections:0, reviews:1};
-    return reply({sql, question:q, generation:{metadata:{review}}});
+    return reply({sql, question:q, generation:{metadata:{review, resolvedRecord:{id:18,label:"Test employee",details:[]}}}});
   });
   vi.stubGlobal('fetch',fetch);
   render(<NlPipeline/>);
@@ -670,6 +671,7 @@ it('holds the final SQL and starts a fresh read cycle only after clarification',
   fireEvent.change(screen.getByLabelText('Which employees?'), {target:{value:'Only active employees'}});
   fireEvent.click(screen.getByText('Apply clarification and regenerate'));
   await screen.findByText(/AI review .*Passed/);
+  expect(bodiesFor(fetch,GENERATE)[1]).toMatchObject({selectedRecordId:18,selectionQuestion:question});
   expect(bodiesFor(fetch,GENERATE)[1].question).toBe(question+'\nClarification: Only active employees');
   expect(screen.getByRole('button',{name:/Validate & execute/i}).disabled).toBe(false);
   fireEvent.change(screen.getByLabelText('Generated SQL'),{target:{value:sql+' LIMIT 1'}});

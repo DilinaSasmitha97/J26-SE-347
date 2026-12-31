@@ -99,6 +99,11 @@ def translate(
                 and "employee_contacts" in full_schema_context.lower()):
             grounded_tables.add("employee_contacts")
             contact_lookup = True
+            if "contact_value" in full_schema_context.lower() and "contact_type" in full_schema_context.lower():
+                context_block += ("\nFor this confirmed employee, phone numbers are employee_contacts.contact_value "
+                                  "filtered by contact_type. Use authorized phone types only (WORK_PHONE, "
+                                  "PERSONAL_MOBILE, HOME_PHONE) as applicable to the question and rules. "
+                                  "Do not switch to a different person's table for a phone_number field.\n")
     elif use_entity_resolution:
         with time_block("Contextual Entity & Value Grounding (Task 4A)", parent_summary=profiler.categories if profiler else None, category="Entity Resolution"):
             grounding_matches, grounded_tables = entity_resolver.resolve_grounded_entities(
@@ -282,7 +287,8 @@ def translate(
     if enhanced:
         review = dict(reviews=0, corrections=0, reasons=[], tokens=0, elapsed_ms=0)
         evidence = dict(question=nl_query, dialect=active_dialect, rules=injected_rules,
-                        context=context_block, matching_values=value_groundings_str)
+                        context=context_block, matching_values=value_groundings_str,
+                        confirmed_record=resolved_entity)
     while True:
         if enable_refinement:
             final_sql, is_valid, used, ref_stats = refinement_loop.execute_refinement_loop(

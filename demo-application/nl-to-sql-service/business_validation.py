@@ -89,6 +89,14 @@ def _range(terms, column, today, date_only):
     return max(lower, default=None), min(upper, default=None)
 
 
+# Date availability alone does not imply the user requested a calendar filter.
+RELATIVE = re.compile(
+    r"\b(today|yesterday|tomorrow|now|currently|recent(?:ly)?|ytd|mtd|qtd|"
+    r"(?:this|previous|last|next|past|current|coming|within)(?:\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))?\s+"
+    r"(?:(?:financial|fiscal|calendar|working|business|complete)\s+)*(?:day|week|month|quarter|year|hour)s?|"
+    r"\d+\s+(?:day|week|month|year)s?\s+ago|age|tenure|years of service|to date)\b", re.I)
+
+
 def _dates(text, definitions, context, columns, terms, report):
     if not context.get("current_date"):
         return
@@ -107,7 +115,8 @@ def _dates(text, definitions, context, columns, terms, report):
     for description in descriptions:
         periods.update(_period(description, today))
     if not periods:
-        report["skipped"].append("No supported calendar window to verify.")
+        if any(RELATIVE.search(description) for description in descriptions):
+            report["skipped"].append("No supported calendar window to verify.")
         return
     combined = " ".join(descriptions)
     if len(periods) != 1 or re.search(r"\b(?:excluding|before|outside|not|except|until|compare|versus|business days)\b", combined):

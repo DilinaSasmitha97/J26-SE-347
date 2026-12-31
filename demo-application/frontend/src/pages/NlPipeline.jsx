@@ -1,3 +1,4 @@
+import { nextReview } from '../../../review-flow.mjs';
 import { EnginePanel, EngineReport, useEngineSettings } from './EnginePanel';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -670,7 +671,7 @@ export default function NlPipeline() {
     }
     setClassification({ status: 'ready', question: q, result: res.data, error: null });
     if (typeof restart === 'string') {
-      return generateSql({ fresh: res.data });
+      return generateSql({ fresh: res.data, ...generated.continuation });
     }
     log('INTENT', 'success', `Question classified in ${res.ms} ms: intent ${INTENT_LABELS[res.data.intent]}; formats ${res.data.presentation_types.map((type) => PRESENTATION_TYPE_LABELS[type]).join(', ')}; prediction needed: ${res.data.prediction_needed ? 'yes' : 'no'}.`, res.data);
     log('STEP 1', 'info', 'Review the classification, then click Continue to SQL.');
@@ -703,7 +704,7 @@ export default function NlPipeline() {
   // ---- Step 1b: generate an editable draft without executing it -----------
   // Runs on Continue to SQL, or on Continue without classification after a
   // failed classification. The classification is never added to the request.
-  const generateSql = async ({ fresh, withoutClassification = false, selectedRecordId, valueSelections } = {}) => {
+  const generateSql = async ({ fresh, withoutClassification = false, selectedRecordId, valueSelections, selectionQuestion, asked } = {}) => {
     const writing = Boolean(currentWriteIntent);
     if (busy || !(fresh || writing || classified || (withoutClassification && classificationFailed))) return;
     setLookup(null);
@@ -718,7 +719,7 @@ export default function NlPipeline() {
     const policy = parseObject('User policy', policyText);
     const user = parseObject('Authenticated user', userText);
     const rules = rulesText.trim() ? parseObject('NL-to-SQL rules', rulesText) : { value: null };
-    const settings = selectedRecordId != null || valueSelections ? lookup.settings : engine.settings;
+    const settings = lookup?.settings ?? engine.settings;
     const business = (writing || settings.businessContext) && businessText.trim() ? parseObject('Business context', businessText) : {};
     const problems = [
       business.error,
@@ -745,13 +746,13 @@ export default function NlPipeline() {
     log('NL-TO-SQL', 'info', 'The question, optional business context and NL-to-SQL rules are forwarded to the SQL service. The gateway keeps user and policy context for validation and execution.');
 
     setGenState('loading');
-    const body = { question: q, user: u, policy: policy.value, rules: rules.value, ...(business.value && { businessContext: business.value }), ...(!writing && { engineSettings: settings, valueSelections }), selectedRecordId };
+    const body = { question: q, user: u, policy: policy.value, rules: rules.value, ...(business.value && { businessContext: business.value }), ...(!writing && { engineSettings: settings, valueSelections, selectionQuestion }), selectedRecordId };
     log('NL-TO-SQL', 'info', 'POST /api/generate-sql → backend gateway. Generate a SQL draft for review before validation and execution.', body);
     const timeout = !writing && settings.enhancedAccuracy ? 250000 : PIPELINE_TIMEOUT_MS;
     const res = await postJson(GENERATE_SQL_URL, body, timeout);
 
     if (res.ok && res.data?.status === 'NEEDS_SELECTION') {
-      setLookup({ ...res.data, withoutClassification, settings, valueSelections: valueSelections || [] });
+      setLookup({ ...res.data, withoutClassification, settings, asked, valueSelections: valueSelections || [] });
       setGenState('idle');
       log('LOOKUP', 'info', res.data.message);
       return;
@@ -767,11 +768,17 @@ export default function NlPipeline() {
 
     const pipeline = res.data;
     const predicted = pipeline.sql;
-    const metadata = pipeline.generation?.metadata || {};
+    const metadata = {...pipeline.generation?.metadata};
+    if (metadata.review) metadata.review = nextReview(metadata.review, asked);
+    const recordId = metadata.resolvedRecord?.id ?? selectedRecordId;
+    const continuation = {
+      selectedRecordId: recordId, valueSelections, asked: metadata.review?.asked,
+      selectionQuestion: recordId != null || valueSelections ? selectionQuestion ?? q : undefined
+    };
     log('NL-TO-SQL', 'success', `SQL generated through the backend gateway in ${res.ms} ms.`, predicted);
     log('NL-TO-SQL', 'info', `Tokens: ${metadata.total_tokens ?? '?'} (prompt ${metadata.prompt_tokens ?? '?'}, completion ${metadata.completion_tokens ?? '?'}) · refinement attempts: ${metadata.refinement_attempts ?? 0} · self-healed: ${metadata.healed ? 'yes' : 'no'}.`, metadata);
     const isWrite = pipeline.mode === 'WRITE';
-    setGenerated({ sql: predicted, metadata, ms: res.ms, question: pipeline.question, userId: u.userId, context: { user: u, policy: policy.value, rules: rules.value }, injectedRules: pipeline.generation?.injectedRules,
+    setGenerated({ sql: predicted, metadata, continuation, ms: res.ms, question: pipeline.question, userId: u.userId, context: { user: u, policy: policy.value, rules: rules.value }, injectedRules: pipeline.generation?.injectedRules,
       mode: isWrite ? 'WRITE' : 'READ', operationIntent: pipeline.operationIntent || null,
       // Kept apart from the SQL request; used only to present the executed result.
       classification: isWrite || withoutClassification || !classificationResult ? null : { intent: classificationResult.intent, presentation_types: [...classificationResult.presentation_types], prediction_needed: classificationResult.prediction_needed } });
@@ -995,7 +1002,8 @@ export default function NlPipeline() {
     const response = await postJson(SECURE_QUERY_URL, {
       sql: sql.trim(),
       question: generated.question,
-      selectedRecordId: generated.metadata.resolvedRecord?.id,
+      selectedRecordId: generated.metadata.resolvedRecord?.id ?? generated.continuation?.selectedRecordId,
+      selectionQuestion: generated.continuation?.selectionQuestion,
       ...(generated.metadata.settings?.recordLookup === false && { engineSettings: {recordLookup:false} }),
       ...context,
       execute: true,
@@ -1145,7 +1153,7 @@ export default function NlPipeline() {
                   {lookup.choices.map(choice => (
                     <button key={choice.id} type="button" disabled={busy}
                       onClick={() => generateSql({ withoutClassification: lookup.withoutClassification,
-                        valueSelections: [...lookup.valueSelections, choice.id] })}>
+                        asked: lookup.asked, valueSelections: [...lookup.valueSelections, choice.id] })}>
                       <strong>{choice.keep ? 'Keep original: ' : ''}{choice.value}</strong>
                       <span>{choice.keep ? 'May return zero rows' : choice.table + '.' + choice.column}</span>
                     </button>
@@ -1158,7 +1166,7 @@ export default function NlPipeline() {
                   <p>Search for “{lookup.name}” · {lookup.field}</p>
                   {lookup.choices.map(record => (
                     <button key={record.id} type="button" disabled={busy}
-                      onClick={() => generateSql({ withoutClassification: lookup.withoutClassification, selectedRecordId: record.id })}>
+                      onClick={() => generateSql({ withoutClassification: lookup.withoutClassification, asked: lookup.asked, selectedRecordId: record.id })}>
                       <strong>{record.label} · #{record.id}</strong>
                       <span>{record.details.join(' · ')}</span>
                     </button>

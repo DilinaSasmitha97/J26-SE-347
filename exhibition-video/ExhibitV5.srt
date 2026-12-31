@@ -1,0 +1,142 @@
+1
+00:00:00,450 --> 00:00:04,425
+How do we make organizational data
+accessible to everyone who needs it,
+
+2
+00:00:04,425 --> 00:00:08,400
+while ensuring they only see
+what they’re authorized to see?
+
+3
+00:00:08,800 --> 00:00:11,100
+That’s the question behind our research.
+
+4
+00:00:11,500 --> 00:00:14,050
+You can ask in everyday language. Here,
+
+5
+00:00:14,050 --> 00:00:16,600
+the system needs to know
+what we mean by recently.
+
+6
+00:00:17,000 --> 00:00:21,900
+To improve accuracy, we map your
+words to the right tables and fields.
+
+7
+00:00:22,100 --> 00:00:26,500
+A second AI checks whether the query
+actually answers your question.
+
+8
+00:00:27,000 --> 00:00:31,500
+We choose twenty twenty-five, and
+get nine hundred and forty hires.
+
+9
+00:00:31,950 --> 00:00:35,700
+Now watch what happens when two
+people ask for a headcount.
+
+10
+00:00:36,100 --> 00:00:38,950
+HR sees the whole company.
+The manager sees just the
+
+11
+00:00:38,950 --> 00:00:41,800
+two hundred and sixty-seven
+people in their department.
+
+12
+00:00:42,250 --> 00:00:44,825
+What if several companies
+share one database?
+
+13
+00:00:44,825 --> 00:00:47,400
+We verify which company you belong to.
+
+14
+00:00:47,650 --> 00:00:51,100
+Then we limit the search
+to that company’s records.
+
+15
+00:00:51,600 --> 00:00:54,100
+Even within a department, some details
+
+16
+00:00:54,100 --> 00:00:56,600
+are private. Here, the names are masked.
+
+17
+00:00:57,350 --> 00:01:01,500
+We check for unsafe requests
+before they reach the database.
+
+18
+00:01:01,800 --> 00:01:06,100
+Your permissions also determine which
+sensitive details we hide in the result.
+
+19
+00:01:06,700 --> 00:01:11,200
+Back in HR, let’s see how our workforce
+is spread across departments.
+
+20
+00:01:11,700 --> 00:01:16,800
+The display adapts to the question.
+We can zoom in on the largest teams,
+
+21
+00:01:17,000 --> 00:01:22,900
+or switch to the table and search for
+engineering. Two departments match.
+
+22
+00:01:24,100 --> 00:01:29,600
+For the finance team, the next question
+is how much to set aside for payroll.
+
+23
+00:01:30,100 --> 00:01:32,650
+We’ll use the figures through September to
+
+24
+00:01:32,650 --> 00:01:35,200
+forecast the last three
+months of the year.
+
+25
+00:01:35,850 --> 00:01:40,000
+The system flags unusual months,
+like that spike in March.
+
+26
+00:01:40,350 --> 00:01:44,600
+It also estimates future costs and
+shows a range for each prediction.
+
+27
+00:01:45,100 --> 00:01:48,700
+Here, the monthly estimate stays level.
+
+28
+00:01:48,700 --> 00:01:52,300
+But the shaded area widens
+as we look further ahead.
+
+29
+00:01:53,020 --> 00:01:55,990
+We built a way for people
+to ask questions like this
+
+30
+00:01:56,000 --> 00:01:59,620
+in their own words, without
+writing any database code.

@@ -1,0 +1,1 @@
+[{"question":"How many payments went out in March 2026, and how many different employees were paid?","result":{"table":{"columns":["payment_count","distinct_employees_paid"],"rows":[[3501,3472]]},"charts":[],"truncated":false,"answer":"3501 payments went out in March 2026, and 3472 different employees were paid.","notice":null,"forecast":null,"unusual":null}}]

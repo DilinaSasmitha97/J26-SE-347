@@ -1,0 +1,62 @@
+Member 4 | Payroll forecasting and anomaly explanations
+Alpha presentation review, 2026-12-30
+
+Question
+“Forecast our monthly payroll costs for the next three months”
+
+Observed result
+The app supplied the server date. The service returned 57 historical
+observations, January 2022 through September 2026, and three forecasts.
+Figures below use the screenshot's rounded millions (M). The currency
+was not identified in the result.
+
+1. Forecast dates do not answer the question
+On December 30, 2026 the next three calendar months are January through
+March 2027. The displayed estimates cover October through December 2026,
+immediately after the last observation. The displayed total of 4,564.56M
+therefore covers the wrong period for this request.
+
+Check the reference date passed into the prediction service and the
+origin used to generate future periods. For this example, project six
+steps from September and show steps four through six, including their
+own prediction intervals. Do not simply relabel the first three steps.
+If unsupported, disclose the gap and ask whether to forecast from the
+last available month. Confirm explicit user dates remain authoritative.
+
+2. Anomaly explanations mix different comparisons
+January 2022 is called a severe high outlier at 564.35M, yet it is
+46.8% below the historical average of 1,060.84M. The reported normal
+range of -53.76M to 56.42M also looks unrelated to payroll levels.
+A month can be high relative to its expected value and below the overall
+average. This is an explanation problem, not proof of a detector error.
+
+Check summarization.py around the anomaly thresholds and outlier claims.
+Verify whether thresholds apply to deviations after removing trend or
+seasonality. State the baseline, expected value, observed value and
+signed difference for each flag. Label deviation ranges explicitly.
+Check whether recurring annual peaks are expected seasonal events.
+
+3. Flat forecasts need validation
+The naive model repeated September's 1,521.52M for all three months.
+This is valid for that model. The history shows growth and recurring
+spikes, so compare the selected model against trend and seasonal
+alternatives on past periods held out in time order. Include errors
+at the actual requested forecast distance and interval coverage.
+The displayed 9.3% historical error cannot establish future accuracy.
+Check the interval method before describing it as a confidence range.
+
+4. Units and handoff
+Confirm the payroll measure, currency, monthly aggregation, completeness
+and latest available month with Member 1. Carry verified units and
+the forecast origin through the result. Do not assume a currency.
+The full product owns answer length, chart styling and detail controls.
+This note records findings only. No forecasting algorithm was changed.
+
+Repeatability check, 2026-12-30
+The same wording in a later live run showed approximately 1.35B each
+month for October through December, versus 1.52B in the screenshot.
+The latest chart title said "Total Gross Pay" whereas the screenshot
+said "Total Payroll Cost". A title alone cannot establish the formula.
+Compare the generated measure, filters and historical input rows before
+attributing the difference to Member 4. Replay identical inputs through
+the forecast service to separate retrieval differences from model changes.

@@ -13,9 +13,9 @@ it('persists only preferences, pauses dependents and restores their previous set
   const open = () => fireEvent.click(screen.getByText('Engine configuration'));
   open();
   const sw = name=>screen.getByRole('switch',{name});
-  expect(screen.getAllByRole('switch',{checked:true})).toHaveLength(13);
+  expect(screen.getAllByRole('switch',{checked:true})).toHaveLength(14);
   expect(sw('Schema pruning').checked).toBe(false);
-  expect(sw('Enhanced Accuracy').checked).toBe(false);
+  expect(sw('Enhanced Accuracy').checked).toBe(true);
   fireEvent.click(sw('Enhanced Accuracy'));
   fireEvent.click(sw('Compiler validation'));
   expect(sw('Auto-refinement').disabled).toBe(true);
@@ -23,14 +23,14 @@ it('persists only preferences, pauses dependents and restores their previous set
   panel.unmount();
   render(<Panel/>);
   open();
-  expect(sw('Enhanced Accuracy').checked).toBe(true);
+  expect(sw('Enhanced Accuracy').checked).toBe(false);
   expect(sw('Compiler validation').checked).toBe(false);
   fireEvent.click(sw('Compiler validation'));
   expect(sw('Targeted inspection').checked).toBe(true);
   fireEvent.click(sw('Relevance ranking'));
   expect(sw('Schema reordering').disabled).toBe(true);
   fireEvent.click(screen.getByText('Restore defaults'));
-  expect(sw('Enhanced Accuracy').checked).toBe(false);
+  expect(sw('Enhanced Accuracy').checked).toBe(true);
   expect(sw('Schema reordering').checked).toBe(true);
   localStorage.clear();
 });

@@ -2,7 +2,7 @@
 
 Open [the demo pipeline](http://127.0.0.1:3000/#/pipeline) and expand **Engine configuration** below inputs A to D. The controls apply to read drafts. The write workflow has its own rules and does not accept these settings.
 
-The browser stores the switch preferences and maximum retries for this origin. Restore defaults enables all switches except Enhanced Accuracy and pruning and resets the retry limit to two. Changing settings clears an old draft and any pending record or value selection. A disabled prerequisite pauses its dependents without overwriting their preferences.
+The browser stores the switch preferences and maximum retries for this origin. Restore defaults enables all switches except pruning and resets the retry limit to two. Changing settings clears an old draft and any pending record or value selection. A disabled prerequisite pauses its dependents without overwriting their preferences.
 
 ## What the switches do
 
@@ -13,12 +13,12 @@ The browser stores the switch preferences and maximum retries for this origin. R
 | Relevance ranking | Score tables internally. Switching this off pauses reordering and pruning. |
 | Schema reordering | Put higher-scoring tables first without injecting recommendations. |
 | Schema pruning | Select a smaller set of tables for the first prompt. Off by default. |
-| Enhanced Accuracy | Checks outputs, declared joins and duplicate aggregation risks. Also checks filters against permitted labels when Value grounding is on. The switch defaults to off. A separate AI review can correct the draft twice. The security pipeline always applies. |
+| Enhanced Accuracy | Checks outputs, declared joins and duplicate aggregation risks. Also checks filters against permitted labels when Value grounding is on. Both app interfaces enable this by default. The service default for standalone research requests stays off. A separate AI review can correct the draft twice. The security pipeline always applies. |
 | Record lookup | Ask for a record choice before generation when a recognized name is ambiguous. A supplied selection is rechecked. |
 | Value grounding | Search up to three permitted fields through the gateway. Up to four business labels or matching supplied employee names and work contacts can reach the model. Work phones require WORK_PHONE. Personal phones, salaries, national IDs, bank details and passwords are excluded from value lookup. This does not redact the question itself. A confirmed record takes precedence. |
 | Relationship mapping | Include join paths for connected tables identified in the question or lookup. Foreign keys remain in the schema even when this is off. |
 | Use business context | Include relevant terms from input D. Turning this off leaves the editor text intact. |
-| Dynamic date | Supply the server date for relative time expressions. |
+| Dynamic date | Supply the server date and UTC offset on every read, including retries and independent review. Explicit dates take precedence. |
 | AI schema tools | Let the model search names, describe a table or inspect relationships in the permitted catalog. No arbitrary SQL or row access. |
 | Compiler validation | Check the draft with the database compiler. Turning this off pauses automatic refinement and targeted inspection. |
 | Targeted inspection | Supply permitted metadata about missing references during repair. Requires automatic refinement. |
@@ -26,7 +26,7 @@ The browser stores the switch preferences and maximum retries for this origin. R
 
 ## Enhanced Accuracy in Phase 1
 
-Under **Engine configuration → Lookup and context**, turn on **Enhanced Accuracy** and leave **Value grounding** enabled. This changes read drafts only. The browser remembers the switch. Restore defaults returns to Configuration B.
+Under **Engine configuration → Lookup and context**, turn on **Enhanced Accuracy** and leave **Value grounding** enabled. This changes read drafts only. The browser remembers the switch. Restore defaults enables Enhanced Accuracy. The updated demo migrates earlier preferences once and enables review during migration.
 
 | Test question using the admin fixture | Expected before SQL generation |
 | --- | --- |
@@ -68,7 +68,7 @@ Every generated read draft with the switch enabled gets a fresh review call to t
 
 Step 2 separates compiler and meaning checks from **AI review**. Each reviewer correction is rechecked and reviewed again. The default cycle allows two ordinary retries shared across drafts and two reviewer corrections. Changing the ordinary retry limit affects only the former. The review panel shows corrections, reasons, time and tokens. Total generation time and token counts include review. Editing clears the displayed assessment.
 
-If the request is ambiguous or problems remain after both corrections, the last draft is read-only and execution pauses. Answer the question with a self-contained requirement and choose **Apply clarification and regenerate**. Each answer is appended to the visible question. Classification, lookups and generation start over with current inputs and fresh budgets. No old selections or reviewer text are silently reused. A failed review service or invalid answer pauses for regeneration. Automatic secure queries also stop before execution. Existing selected-record verification still blocks an unverified identity from being released.
+Only a reviewer clarification about missing information opens a reply field. Choose **Apply clarification and regenerate** to append the reply. Both apps recheck confirmed choices against the original lookup and current permissions, then send the full clarified question to generation and review. Repeated prompts and more than three reviewer questions stop the cycle. A pass conflicting with validation can trigger one reconsideration while correction budget remains. Unresolved technical failures block execution without requesting user input. A failed review service or invalid answer pauses for regeneration. Automatic secure queries also stop before execution. Existing selected-record verification still blocks an unverified identity from being released.
 
 2026-12-30 local MySQL check with scripted model responses. For count of employees in department 1 the initial SQL omitted the department and returned 6,505. One reviewer correction added the filter and returned 36. Both statements passed the compiler. This tests integration only.
 

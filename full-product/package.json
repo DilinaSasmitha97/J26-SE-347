@@ -1,0 +1,16 @@
+{
+  "name": "alpha-presentation",
+  "private": true,
+  "scripts": {
+    "build": "node build.cjs",
+    "prestart": "node build.cjs",
+    "start": "node --experimental-sqlite server.cjs --presentation",
+    "test": "node --test test.cjs"
+  },
+  "dependencies": {
+    "jsonwebtoken": "9.0.2"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.1"
+  }
+}

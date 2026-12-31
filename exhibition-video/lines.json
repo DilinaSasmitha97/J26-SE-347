@@ -1,0 +1,102 @@
+[
+ [
+  1,
+  4,
+  "How many employees joined recently?"
+ ],
+ [
+  5,
+  10,
+  "A simple question. But what does recently mean?"
+ ],
+ [
+  11,
+  16,
+  "And which records should the person asking be allowed to see?"
+ ],
+ [
+  17,
+  23,
+  "Our research prototype brings those decisions into a single conversation with a database."
+ ],
+ [
+  24,
+  29,
+  "Here’s the question again, this time in the working application."
+ ],
+ [
+  30,
+  35,
+  "The system spots the missing time period and asks us to choose."
+ ],
+ [
+  36,
+  40,
+  "Let’s use the calendar year twenty twenty-five."
+ ],
+ [
+  41,
+  46,
+  "In this sample organization, nine hundred and forty employees joined that year."
+ ],
+ [
+  47,
+  53,
+  "Now a separate question. How many employees are in each department?"
+ ],
+ [
+  54,
+  59,
+  "We can ask for a bar chart in the same sentence."
+ ],
+ [
+  60,
+  66,
+  "Software Engineering stands out, with one thousand seven hundred and thirty-seven employees."
+ ],
+ [
+  67,
+  72,
+  "Move across the chart to inspect a value, or open the table."
+ ],
+ [
+  73,
+  79,
+  "Searching for a department narrows the view without changing the original result."
+ ],
+ [
+  80,
+  84,
+  "What happens between the question and the answer?"
+ ],
+ [
+  85,
+  90,
+  "First, the system builds a query from the permitted database structure."
+ ],
+ [
+  91,
+  96,
+  "Even when it compiles, an independent reviewer checks it against the question."
+ ],
+ [
+  97,
+  102,
+  "Policy checks restrict access to sensitive fields. Personal details can be masked."
+ ],
+ [
+  103,
+  108,
+  "Organization boundaries limit which rows each user can see."
+ ],
+ [
+  109,
+  114,
+  "The visualization component turns the approved results into interactive charts."
+ ],
+ [
+  115,
+  119,
+  "At our exhibit, try a question of your own."
+ ]
+]

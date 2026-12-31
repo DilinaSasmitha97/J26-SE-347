@@ -1,0 +1,32 @@
+[
+  {
+    "question": "How many employees joined recently?",
+    "result": {
+      "prompt": "What time period should count as recently—for example, the last 30 days, the last 3 months, or this year?",
+      "ticket": "local-replay",
+      "kind": "review",
+      "maxReply": 1949
+    }
+  },
+  {
+    "question": "During 2025.",
+    "result": {
+      "table": {
+        "columns": [
+          "employee_count"
+        ],
+        "rows": [
+          [
+            940
+          ]
+        ]
+      },
+      "charts": [],
+      "truncated": false,
+      "answer": "940 employees joined during 2025.",
+      "notice": null,
+      "forecast": null,
+      "unusual": null
+    }
+  }
+]

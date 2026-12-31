@@ -3,11 +3,6 @@ import json
 import re
 from datetime import datetime
 
-RELATIVE = re.compile(
-    r"\b(today|yesterday|tomorrow|now|currently|recent(?:ly)?|ytd|mtd|qtd|"
-    r"(?:this|previous|last|next|past|current|coming|within)(?:\s+\d+)?\s+"
-    r"(?:(?:financial|fiscal|calendar|working|business|complete)\s+)*(?:day|week|month|quarter|year|hour)s?|"
-    r"\d+\s+(?:day|week|month|year)s?\s+ago|age|tenure|years of service|to date)\b", re.I)
 ALIASES = {
     "currency": r"\b(currency|salary|salaries|pay|price|revenue|cost|amount|sales)\b",
     "financial year start": r"\b(financial|fiscal)\s+(year|quarter)\b",
@@ -46,7 +41,7 @@ def build_context(business_context=None, now=None, *, question="", entity=None, 
     terms = select_terms(business_context or {}, words(question))
     if terms:
         context["business_context"] = terms
-    if include_date and (RELATIVE.search(question) or (terms and RELATIVE.search(json.dumps(terms, ensure_ascii=False)))):
+    if include_date:
         instant = now if now is not None else datetime.now().astimezone()
         context.update(current_date=instant.date().isoformat(), utc_offset=instant.isoformat()[-6:])
     if entity:

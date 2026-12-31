@@ -57,7 +57,7 @@ class Discovery:
         default = 1048576 if (self.provider == "openrouter" and
                               llm.OPENROUTER_MODEL == "deepseek/deepseek-v4.1-flash-1214") else 32768
         self.window = int(os.getenv("NL_CONTEXT_TOKENS", str(default)))
-        self.output = min(8192, self.window // 4)
+        self.output = min(llm.OUTPUT_LIMIT, self.window // 3)
 
     def lookup(self, name, arguments):
         try:
@@ -114,7 +114,8 @@ class Discovery:
         if len(prompt.encode()) > budget:
             raise ValueError("Question, rules and schema catalog exceed the model budget.")
         if not (self.enabled or oversized):
-            return llm.call_llm(prompt, retries=retries, profiler=profiler, system=system)
+            return llm.call_llm(prompt, retries=retries, profiler=profiler, system=system,
+                                available=self.window - len(prompt.encode()) - 2048)
         if self.provider not in ("openrouter", "openai", "groq"):
             raise ValueError("This provider does not support demo schema discovery. Choose a tool-capable provider.")
         return llm.call_llm(prompt, retries=1, profiler=profiler, discovery=self, system=system)
@@ -122,21 +123,31 @@ class Discovery:
     def complete(self, client, model, messages):
         usage = dict(prompt_tokens=0, completion_tokens=0, total_tokens=0)
         inspected = not self.fallback
+        limit = self.output
+        retried = False
         while True:
             remaining = self.deadline - time.monotonic()
             if self.rounds >= 9 or remaining <= 0:
                 raise ValueError("Schema discovery exceeded the request time or round limit.")
-            if len(json.dumps([messages, TOOLS], ensure_ascii=False).encode()) + self.output + 256 > self.window:
+            available = self.window - len(json.dumps([messages, TOOLS], ensure_ascii=False).encode()) - 256
+            if limit > available:
                 raise ValueError("Schema discovery replies exceed the model context budget.")
             self.rounds += 1
             response = client.with_options(timeout=remaining, max_retries=0).chat.completions.create(
-                model=model, messages=messages, tools=TOOLS, temperature=0, max_tokens=self.output)
+                model=model, messages=messages, tools=TOOLS, temperature=0, max_tokens=limit)
             for key in usage:
                 usage[key] += getattr(response.usage, key, 0) or 0
             choice = response.choices[0]
+            larger = llm.output_limit(choice.finish_reason, limit, limit if retried else available)
+            if larger:
+                # Discard the whole fragment, including partial tool arguments.
+                retried = True
+                limit = larger
+                continue
+            limit = self.output
             message = choice.message
             if not message.tool_calls:
-                if choice.finish_reason == "length" or not (message.content or "").strip():
+                if choice.finish_reason != "stop" or not (message.content or "").strip():
                     raise ValueError("Model returned an incomplete SQL draft.")
                 if not inspected:
                     raise ValueError("The model did not inspect the oversized schema. Try again.")

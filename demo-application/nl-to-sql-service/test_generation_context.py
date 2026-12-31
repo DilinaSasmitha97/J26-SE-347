@@ -42,14 +42,22 @@ class GenerationContextTests(unittest.TestCase):
                                 "phone number": "Personal mobile", "OT": "Overtime"},
                 "currency": "LKR", "calendar": {"last_month": "Previous complete month"}}
         phone = build_context(data, question="Show me Kasun Fernendo's phone number")
-        self.assertEqual(phone, {"business_context": {"terminology": {"phone number": "Personal mobile"}}})
-        self.assertEqual(format_context(build_context(data, question="Total employees")), "")
-        self.assertEqual(format_context(build_context(question="Show Kasun's phone number")), "")
+        self.assertEqual(phone["business_context"], {"terminology": {"phone number": "Personal mobile"}})
+        self.assertNotIn("business_context", build_context(data, question="Total employees"))
+        self.assertIn("Current date:", format_context(build_context(question="Show Kasun's phone number")))
         self.assertIn("current_date", build_context(data, question="Is Kasun a fresher?"))
         self.assertIn("current_date", build_context(question="Show last month's revenue"))
         overtime = build_context(data, question="Kasun's OT last month")
         self.assertEqual(overtime["business_context"]["terminology"], {"OT": "Overtime"})
         self.assertIn("last_month", overtime["business_context"]["calendar"])
+
+    def test_date_depends_only_on_toggle(self):
+        now = datetime.fromisoformat("2026-12-30T23:59:00+05:30")
+        for question in ("Forecast our monthly payroll costs for the next three months",
+                         "Next 3 months", "Total employees", "Today"):
+            self.assertEqual(build_context(now=now, question=question),
+                             {"current_date":"2026-12-30", "utc_offset":"+05:30"})
+            self.assertEqual(build_context(now=now, question=question, include_date=False), {})
 
     def test_identity_validation(self):
         from resolved_entity import matches_entity
@@ -72,13 +80,13 @@ class GenerationContextTests(unittest.TestCase):
                 injected_rules="Only authorized rows", use_pruning=False, use_exemplars=False,
                 use_relationship_mapping=False, dialect="mysql")
         self.assertEqual(sql, right)
-        self.assertEqual(stats["generation_context"], {"resolved_entity": person})
+        self.assertEqual(stats["generation_context"]["resolved_entity"], person)
         dry.assert_called_once_with(right, None)
         for call in model.call_args_list:
             prompt = call.args[0]
             self.assertIn("employees.employee_id = 12", prompt)
             self.assertIn("Only authorized rows", prompt)
-            self.assertNotIn("Current date:", prompt)
+            self.assertIn("Current date:", prompt)
             self.assertNotIn("WORK_PHONE", prompt)
         with patch.object(main.llm, "call_llm", return_value=(wrong, {})):
             with self.assertRaisesRegex(ValueError, "selected record"):
@@ -107,5 +115,5 @@ class GenerationContextTests(unittest.TestCase):
         self.assertIn(query, prompt)
         self.assertIn("Personal mobile", prompt)
         self.assertNotIn("Irrelevant overtime definition", prompt)
-        self.assertNotIn("Current date:", prompt)
+        self.assertIn("Current date:", prompt)
         self.assertEqual(stats["generation_context"]["resolved_entity"], person)

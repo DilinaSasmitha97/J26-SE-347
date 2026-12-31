@@ -1,0 +1,97 @@
+[
+ [
+  0.9,
+  4.07,
+  "How many employees joined recently?"
+ ],
+ [
+  4.68,
+  9.75,
+  "The system spots the missing time period and asks us to choose."
+ ],
+ [
+  10.2,
+  12.94,
+  "Let’s use the calendar year 2025."
+ ],
+ [
+  13.61,
+  18.7,
+  "In this sample organization, 940 employees joined that year."
+ ],
+ [
+  21,
+  23.9,
+  "What happens between the question and the answer?"
+ ],
+ [
+  28.42,
+  32.1,
+  "A query can run perfectly and still answer the wrong question."
+ ],
+ [
+  40.85,
+  43.92,
+  "Policy checks restrict access to sensitive fields."
+ ],
+ [
+  47.78,
+  49.43,
+  "Personal details can be masked."
+ ],
+ [
+  54.58,
+  59.49,
+  "Organization boundaries limit which rows each user can see."
+ ],
+ [
+  62.98,
+  67.97,
+  "And which records should the person asking be allowed to see?"
+ ],
+ [
+  70.36,
+  75.2,
+  "Now a separate question. How many employees are in each department?"
+ ],
+ [
+  76.43,
+  82.31,
+  "Software Engineering stands out, with 1,737 employees."
+ ],
+ [
+  83.26,
+  85.95,
+  "Searching for a department narrows the view"
+ ],
+ [
+  85.96,
+  88.2,
+  "without changing the original result."
+ ],
+ [
+  89.77,
+  95.37,
+  "What if we want to plan ahead? Take monthly payroll costs."
+ ],
+ [
+  95.73,
+  101.25,
+  "The forecasting component uses past observations to estimate the following three months."
+ ],
+ [
+  101.66,
+  107.2,
+  "Here the central prediction stays flat, but the range of possible costs widens."
+ ],
+ [
+  107.6,
+  113.06,
+  "That uncertainty matters when a finance team sets aside money for payroll."
+ ],
+ [
+  113.61,
+  119.59,
+  "Our research prototype brings those decisions into a single conversation with a database."
+ ]
+]

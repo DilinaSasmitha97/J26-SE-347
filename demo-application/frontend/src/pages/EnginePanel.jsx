@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import defaults from '../../../engine-defaults.json';
+import baseDefaults from '../../../engine-defaults.json';
+const defaults = {...baseDefaults, enhancedAccuracy:true};
 import './engine-panel.css';
 
-const storageKey = 'policyGate.readEngine.v1';
+const storageKey = 'policyGate.readEngine.v2';
 const groups = [
   ['Schema', {cache:'Schema caching', compression:'Schema compression', ranking:'Relevance ranking',
     reorder:'Schema reordering', pruning:'Schema pruning'}],
@@ -22,7 +23,9 @@ function available(key, settings) {
 function loadSettings() {
   const settings = {...defaults};
   try {
-    const data = JSON.parse(localStorage.getItem(storageKey));
+    const saved = localStorage.getItem(storageKey);
+    const data = JSON.parse(saved ?? localStorage.getItem('policyGate.readEngine.v1'));
+    if (saved === null && data && typeof data === 'object') delete data.enhancedAccuracy;
     for (const key of Object.keys(defaults)) {
       const value = data?.[key];
       if (key === 'maxRetries' ? Number.isInteger(value) && value >= 1 && value <= 5 : typeof value === 'boolean') {

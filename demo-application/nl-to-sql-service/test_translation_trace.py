@@ -63,7 +63,7 @@ class TranslationTraceTests(unittest.TestCase):
         conn.execute(SCHEMA)
         replies = ["SELECT missing FROM employees", SQL]
         def completion(**kwargs):
-            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=replies.pop(0)))],
+            return SimpleNamespace(choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content=replies.pop(0)))],
                 usage=SimpleNamespace(prompt_tokens=3, completion_tokens=2, total_tokens=5))
         client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion)))
         output = io.StringIO()

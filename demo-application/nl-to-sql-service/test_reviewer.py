@@ -36,6 +36,9 @@ class ReviewTests(unittest.TestCase):
 
     def test_simple_review_and_off(self):
         _, meta, calls = self.cycle([GOOD, PASS], validation=False)
+        for call in calls:
+            self.assertIn("Current date: " + meta["generation_context"]["current_date"], call.args[0])
+            self.assertIn("UTC" + meta["generation_context"]["utc_offset"], call.args[0])
         self.assertEqual(meta["review"]["status"], "Passed")
         self.assertIn("Independently", calls[1].kwargs["system"])
         for part in ("Count jobs", "Only jobs", "id", GOOD):
@@ -66,7 +69,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(meta["validation_status"], "Failed")
         self.assertEqual(meta["refinement_attempts"], 2)
         self.assertEqual(meta["review"]["corrections"], 2)
-        self.assertEqual(meta["review"]["status"], "Needs clarification")
+        self.assertEqual(meta["review"]["status"], "Blocked")
         self.assertEqual(meta["total_tokens"], 60)
 
     def test_repair_pass_and_exhaustion(self):
@@ -78,7 +81,8 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(meta["validation_status"], "Passed")
         sql, meta, _ = self.cycle([GOOD, revise(correct), revise(GOOD), revise(correct)])
         self.assertEqual(sql, GOOD)
-        self.assertEqual(meta["review"]["question"], "Which jobs?")
+        self.assertEqual(meta["review"]["status"], "Blocked")
+        self.assertNotIn("question", meta["review"])
         self.assertEqual(meta["review"]["corrections"], 2)
 
     def test_unusable_review_keeps_last_sql(self):
@@ -88,3 +92,21 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(sql, GOOD)
             self.assertEqual(meta["review"]["status"], "Unavailable" if isinstance(output, Exception) else "Invalid response")
             self.assertNotIn("private", str(meta))
+
+    def test_conflicting_pass_is_bounded(self):
+        for verdict, status in [(PASS, "Blocked"), (revise(GOOD), "Retry")]:
+            stats = dict(reviews=0, corrections=0, tokens=0, elapsed_ms=0, reasons=[])
+            with patch("reviewer.request", side_effect=[(PASS, {}), (verdict, {})]):
+                result = main.reviewer.inspect(None, "jobs", dict(dialect="sqlite", question="Count jobs"),
+                                               BAD, ["Invalid field"], stats)
+            self.assertEqual(stats["reviews"], 2)
+            self.assertEqual(stats.get("status", "Retry"), status)
+            self.assertNotIn("question", stats)
+            self.assertEqual(result, GOOD if status == "Retry" else None)
+
+    def test_compiler_pass_can_still_need_business_clarification(self):
+        clarify = json.dumps(dict(verdict="clarify", issue="Scope", question="Only open jobs?"))
+        _, meta, calls = self.cycle([GOOD, clarify])
+        self.assertEqual(meta["validation_status"], "Passed")
+        self.assertEqual(meta["review"]["question"], "Only open jobs?")
+        self.assertIn("Count jobs", calls[-1].args[0])

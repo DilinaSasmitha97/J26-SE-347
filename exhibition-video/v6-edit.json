@@ -1,0 +1,128 @@
+[
+ [
+  0,
+  1,
+  0,
+  4.25,
+  "How many employees joined recently?"
+ ],
+ [
+  4.5,
+  1,
+  29.72,
+  35.15,
+  "The system spots the missing time period and asks us to choose."
+ ],
+ [
+  10.02,
+  1,
+  35.8,
+  38.9,
+  "Let’s use the calendar year twenty twenty-five."
+ ],
+ [
+  13.43,
+  1,
+  40.75,
+  46.2,
+  "In this sample organization, nine hundred and forty employees joined that year."
+ ],
+ [
+  20.82,
+  1,
+  80.75,
+  84.01,
+  "What happens between the question and the answer?"
+ ],
+ [
+  28.24,
+  2,
+  38.12,
+  42.16,
+  "A query can run perfectly and still answer the wrong question."
+ ],
+ [
+  40.67,
+  1,
+  96.68,
+  100.11,
+  "Policy checks restrict access to sensitive fields."
+ ],
+ [
+  47.6,
+  1,
+  100.12,
+  102.13,
+  "Personal details can be masked."
+ ],
+ [
+  54.4,
+  1,
+  102.8,
+  108.07,
+  "Organization boundaries limit which rows each user can see."
+ ],
+ [
+  62.8,
+  1,
+  10.74,
+  16.09,
+  "And which records should the person asking be allowed to see?"
+ ],
+ [
+  70.1,
+  1,
+  47.87,
+  53.15,
+  "Now a separate question. How many employees are in each department?"
+ ],
+ [
+  76.25,
+  1,
+  59.95,
+  66.19,
+  "Software Engineering stands out, with one thousand seven hundred and thirty-seven employees."
+ ],
+ [
+  83.02,
+  1,
+  73.79,
+  79.12,
+  "Searching for a department narrows the view without changing the original result."
+ ],
+ [
+  89.59,
+  2,
+  90.17,
+  96.13,
+  "What if we want to plan ahead? Take monthly payroll costs."
+ ],
+ [
+  95.55,
+  2,
+  96.22,
+  102.1,
+  "The forecasting component uses past observations to estimate the following three months."
+ ],
+ [
+  101.48,
+  2,
+  102.21,
+  108.11,
+  "Here the central prediction stays flat, but the range of possible costs widens."
+ ],
+ [
+  107.42,
+  2,
+  108.22,
+  114.04,
+  "That uncertainty matters when a finance team sets aside money for payroll."
+ ],
+ [
+  113.43,
+  1,
+  16.82,
+  23.16,
+  "Our research prototype brings those decisions into a single conversation with a database."
+ ]
+]

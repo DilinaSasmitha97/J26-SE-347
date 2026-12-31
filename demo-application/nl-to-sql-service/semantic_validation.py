@@ -108,7 +108,7 @@ def check_sql(sql, question, labels, catalog, dialect, context=None):
                 or len(list(query.find_all(exp.Select))) != 1 or query.find(exp.Subquery)):
             skipped.append("Only a single flat SELECT is supported.")
         else:
-            _check_select(query, question, labels, catalog, errors, skipped, checked)
+            _check_select(query, question, labels, catalog, errors, skipped, checked, context)
             check_joins(query, question, catalog, result)
             check_business(query, question, context or {}, catalog, result)
     except (SqlglotError, ValueError, RecursionError):
@@ -118,7 +118,32 @@ def check_sql(sql, question, labels, catalog, dialect, context=None):
     return result
 
 
-def _check_select(query, question, labels, catalog, errors, skipped, checked):
+def _employee_phone(query, outputs, catalog):
+    # Only accept the confirmed employee's contact value with a required
+    # phone-type predicate. An email or unfiltered contact is not a phone.
+    tables = [t for t in query.find_all(exp.Table) if t.name.lower() == "employee_contacts"]
+    if len(tables) != 1:
+        return False
+    alias = tables[0].alias_or_name.lower()
+    def owns(col, name):
+        if not isinstance(col, exp.Column) or col.name.lower() != name:
+            return False
+        if col.table:
+            return col.table.lower() == alias
+        return sum(name in catalog.tables.get(t.name.lower(), {}).get("columns", {})
+                   for t in query.find_all(exp.Table)) == 1
+    if not any(owns(col, "contact_value") for col in outputs):
+        return False
+    clauses = [query.args["where"].this] if query.args.get("where") else []
+    clauses.extend(j.args["on"] for j in query.args.get("joins", []) if j.args.get("on") and not j.side)
+    for clause in clauses:
+        values, _ = _values(clause, lambda col: owns(col, "contact_type"))
+        if values and values <= {"WORK_PHONE", "HOME_PHONE", "PERSONAL_MOBILE"}:
+            return True
+    return False
+
+
+def _check_select(query, question, labels, catalog, errors, skipped, checked, context=None):
     text = " ".join(question.lower().strip(" ?.!").split())
     outputs = [item.unalias().unnest() for item in query.expressions]
     counts = [item for item in outputs if isinstance(item, exp.Count)]
@@ -139,6 +164,14 @@ def _check_select(query, question, labels, catalog, errors, skipped, checked):
                     errors.append("Show separate counts grouped by " + ", ".join(sorted(grouping)) + ".")
     else:
         requested = _field_names(text, catalog)
+        contact_fields = catalog.tables.get("employee_contacts", {}).get("columns", {}) if catalog else {}
+        if ({"contact_value", "contact_type"} <= set(contact_fields)
+                and ((context or {}).get("resolved_entity") or {}).get("table") == "employees"
+                and re.search(r"\bphone numbers?\b", text)):
+            requested.discard("phone_number")
+            requested.add("contact_value")
+            if not _employee_phone(query, outputs, catalog):
+                errors.append("Return employee_contacts.contact_value restricted to the requested phone contact types.")
         if requested:
             checked.append("Requested fields")
             if re.search(r"\bonly\b", text) and projected - requested:

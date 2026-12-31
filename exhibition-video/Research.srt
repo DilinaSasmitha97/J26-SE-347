@@ -1,0 +1,79 @@
+1
+00:00:00,600 --> 00:00:06,000
+Two companies share a database. Both ask, who joined this year?
+
+2
+00:00:06,500 --> 00:00:12,000
+The question is identical. The people in each answer must be different.
+
+3
+00:00:12,500 --> 00:00:18,000
+The system takes the organization from the signed-in user’s verified identity.
+
+4
+00:00:18,500 --> 00:00:24,000
+It adds that boundary to the query and checks it before the database runs it.
+
+5
+00:00:24,500 --> 00:00:30,000
+Even inside one company, seeing an employee’s name needn’t mean seeing their phone number.
+
+6
+00:00:30,500 --> 00:00:36,000
+Access rules can mask personal details before the results reach the screen.
+
+7
+00:00:36,500 --> 00:00:42,000
+Now consider a different risk. A query can run perfectly and still answer the wrong question.
+
+8
+00:00:42,500 --> 00:00:48,000
+Counting everyone on staff is different from counting people hired this year.
+
+9
+00:00:48,500 --> 00:00:54,000
+The compiler checks whether the query can run. An independent AI reviewer checks what it means.
+
+10
+00:00:54,500 --> 00:01:00,000
+Here’s an example from our prototype. How many employees joined recently?
+
+11
+00:01:00,500 --> 00:01:06,000
+Recently could mean weeks or months. The system asks us to specify a period.
+
+12
+00:01:06,500 --> 00:01:12,000
+We choose twenty twenty-five. In this sample database, that gives us nine hundred and forty hires.
+
+13
+00:01:12,500 --> 00:01:18,000
+Now we ask for headcount by department, and request a bar chart.
+
+14
+00:01:18,500 --> 00:01:24,000
+Software Engineering is the largest department, with just over seventeen hundred employees.
+
+15
+00:01:24,500 --> 00:01:30,000
+Switch to the table and search for engineering. Two departments match.
+
+16
+00:01:30,500 --> 00:01:36,000
+What if we want to plan ahead? Take monthly payroll costs.
+
+17
+00:01:36,500 --> 00:01:42,000
+The forecasting component uses past observations to estimate the following three months.
+
+18
+00:01:42,500 --> 00:01:48,000
+Here the central prediction stays flat, but the range of possible costs widens.
+
+19
+00:01:48,500 --> 00:01:54,000
+That uncertainty matters when a finance team sets aside money for payroll.
+
+20
+00:01:54,500 --> 00:01:59,300
+At our exhibit, try your own question and see what the system asks back.

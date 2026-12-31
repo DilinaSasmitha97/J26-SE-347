@@ -1,0 +1,143 @@
+1
+00:00:00,600 --> 00:00:03,700
+How many employees joined recently?
+
+2
+00:00:04,200 --> 00:00:07,550
+We built a way for people
+to ask questions like this
+
+3
+00:00:07,550 --> 00:00:10,900
+in their own words, without
+writing any database code.
+
+4
+00:00:11,200 --> 00:00:15,200
+But did we mean last
+month, or the whole year?
+
+5
+00:00:15,700 --> 00:00:21,300
+To improve accuracy, we use the structure
+of the database to build the query.
+
+6
+00:00:21,600 --> 00:00:24,500
+Even when that query
+runs, a second AI checks
+
+7
+00:00:24,500 --> 00:00:27,400
+whether it answers the question we asked.
+
+8
+00:00:27,900 --> 00:00:32,800
+Let’s go with twenty twenty-five. That
+gives us nine hundred and forty hires.
+
+9
+00:00:33,300 --> 00:00:37,400
+Now watch what happens when two
+people ask for a headcount.
+
+10
+00:00:37,900 --> 00:00:41,800
+Our HR administrator sees
+the whole organization.
+
+11
+00:00:42,200 --> 00:00:44,200
+The manager sees just the two hundred and
+
+12
+00:00:44,200 --> 00:00:46,200
+sixty-seven people in their department.
+
+13
+00:00:46,800 --> 00:00:49,400
+Several organizations
+can share a database.
+
+14
+00:00:49,400 --> 00:00:52,000
+We use the signed-in identity
+to keep their records separate.
+
+15
+00:00:52,500 --> 00:00:54,950
+We also check each request for unsafe
+
+16
+00:00:54,950 --> 00:00:57,400
+operations and apply that
+person’s permissions.
+
+17
+00:00:58,100 --> 00:01:03,400
+Here, the manager can see recent
+hires, but the names are masked.
+
+18
+00:01:04,000 --> 00:01:09,400
+Let’s go back to HR and see how the
+workforce is spread across departments.
+
+19
+00:01:10,000 --> 00:01:15,300
+The display adapts to the result. Here
+we can zoom in on the largest teams.
+
+20
+00:01:16,000 --> 00:01:21,100
+Or switch to the table and
+search for engineering.
+
+21
+00:01:21,600 --> 00:01:24,500
+Two departments match.
+
+22
+00:01:25,000 --> 00:01:30,200
+For the finance team, the next question
+is how much to set aside for payroll.
+
+23
+00:01:30,800 --> 00:01:33,450
+We’ll use the figures through September to
+
+24
+00:01:33,450 --> 00:01:36,100
+forecast the last three
+months of the year.
+
+25
+00:01:36,600 --> 00:01:39,700
+Our system can flag unusual months and use
+
+26
+00:01:39,700 --> 00:01:42,800
+past spending to estimate future costs.
+
+27
+00:01:43,600 --> 00:01:46,600
+In this example, the monthly
+estimate stays level.
+
+28
+00:01:46,600 --> 00:01:49,600
+Watch the shaded area on the right.
+
+29
+00:01:50,000 --> 00:01:52,700
+It gets wider as we look further ahead,
+
+30
+00:01:52,700 --> 00:01:55,400
+so we can see how much
+uncertainty to plan for.
+
+31
+00:01:56,000 --> 00:01:59,600
+At our exhibit, you can
+try it for yourself.

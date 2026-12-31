@@ -1,0 +1,102 @@
+1
+00:00:00,900 --> 00:00:04,070
+How many employees joined recently?
+
+2
+00:00:04,680 --> 00:00:09,750
+The system spots the missing time
+period and asks us to choose.
+
+3
+00:00:10,200 --> 00:00:12,940
+Let’s use the calendar year 2025.
+
+4
+00:00:13,610 --> 00:00:18,700
+In this sample organization,
+940 employees joined that year.
+
+5
+00:00:21,000 --> 00:00:23,900
+What happens between the
+question and the answer?
+
+6
+00:00:28,420 --> 00:00:32,100
+A query can run perfectly and
+still answer the wrong question.
+
+7
+00:00:40,850 --> 00:00:43,920
+Policy checks restrict
+access to sensitive fields.
+
+8
+00:00:47,780 --> 00:00:49,430
+Personal details can be masked.
+
+9
+00:00:54,580 --> 00:00:59,490
+Organization boundaries limit
+which rows each user can see.
+
+10
+00:01:02,980 --> 00:01:07,970
+And which records should the
+person asking be allowed to see?
+
+11
+00:01:10,360 --> 00:01:15,200
+Now a separate question. How many
+employees are in each department?
+
+12
+00:01:16,430 --> 00:01:22,310
+Software Engineering stands
+out, with 1,737 employees.
+
+13
+00:01:23,260 --> 00:01:25,950
+Searching for a department
+narrows the view
+
+14
+00:01:25,960 --> 00:01:28,200
+without changing the original result.
+
+15
+00:01:29,770 --> 00:01:35,370
+What if we want to plan ahead?
+Take monthly payroll costs.
+
+16
+00:01:35,730 --> 00:01:38,490
+The forecasting component
+uses past observations
+
+17
+00:01:38,490 --> 00:01:41,250
+to estimate the following three months.
+
+18
+00:01:41,660 --> 00:01:44,430
+Here the central prediction stays flat,
+
+19
+00:01:44,430 --> 00:01:47,200
+but the range of possible costs widens.
+
+20
+00:01:47,600 --> 00:01:53,060
+That uncertainty matters when a finance
+team sets aside money for payroll.
+
+21
+00:01:53,610 --> 00:01:56,600
+Our research prototype
+brings those decisions
+
+22
+00:01:56,600 --> 00:01:59,590
+into a single conversation
+with a database.

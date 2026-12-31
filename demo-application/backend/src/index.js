@@ -193,8 +193,17 @@ function createApp(dependencies = {}) {
   const translateWrite = dependencies.translateWriteQuestion || translateWriteQuestion;
   const translateRead = dependencies.translateQuestion || translateQuestion;
   const checkEntity = dependencies.verifyEntity || verifyEntity;
+  // Rebuild the original choices under the current policy. Only a reply
+  // appended to that exact question can continue a confirmed selection.
+  function selectionQuestion(question, body) {
+    const base = body.selectionQuestion;
+    if (base === undefined) return question;
+    if (typeof base !== 'string' || !base.trim() || typeof question !== 'string' ||
+        (base !== question && !question.startsWith(base + '\nClarification: '))) invalidChoice();
+    return base;
+  }
   const identify = (question, body, { effectivePolicy, user }) => resolveLookup({
-    question, selectedId: body.selectedRecordId, policy: effectivePolicy, user,
+    question: body.selectedRecordId == null ? question : selectionQuestion(question, body), selectedId: body.selectedRecordId, policy: effectivePolicy, user,
     verify: verifyQuery, execute: runMaskedQuery
   });
   async function readDraft(question, body, context) {
@@ -209,7 +218,7 @@ function createApp(dependencies = {}) {
       return confirmDraft(await translateRead(question, context.rules, body.businessContext, lookup?.entity), lookup);
     }
     const grounding = settings.grounding && !lookup
-      ? await groundValues({question,enhanced:settings.enhancedAccuracy,selections:body.valueSelections,policy:context.effectivePolicy,user:context.user,verify:verifyQuery,execute:runMaskedQuery})
+      ? await groundValues({question:body.valueSelections ? selectionQuestion(question, body) : question,enhanced:settings.enhancedAccuracy,selections:body.valueSelections,policy:context.effectivePolicy,user:context.user,verify:verifyQuery,execute:runMaskedQuery})
       : {status: settings.grounding ? 'Confirmed record' : 'Off', matches:[]};
     if (grounding.status === 'NEEDS_SELECTION') return grounding;
     if (body.valueSelections && !grounding.matches.some(m=>m.mode==='selected' || m.mode==='literal')) invalidChoice();

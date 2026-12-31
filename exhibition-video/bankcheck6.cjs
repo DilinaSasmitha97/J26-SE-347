@@ -1,0 +1,10 @@
+const {resolveAction}=require('../demo-application/packages/security-validation-layer/src/masking-policy')
+const {maskValue}=require('../demo-application/packages/security-validation-layer/src/pii-masker')
+const rules=require('../demo-application/packages/security-validation-layer/config/masking_policy.json')
+const col='employee_bank_accounts.account_number'
+const action=resolveAction(rules,'MANAGER','IBAN',[col])
+const assert=require('node:assert/strict')
+assert.equal(action,'redact')
+assert.equal(maskValue('EXAMPLE','IBAN',action),'[IBAN]')
+assert.ok(require('../demo-application/docs/hrms-policy-variants/03-admin.policy.json').deniedColumns.includes(col))
+console.log('Bank account masking unit test and demo column restriction passed')

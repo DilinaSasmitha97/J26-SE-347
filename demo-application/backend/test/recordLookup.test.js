@@ -20,8 +20,8 @@ test('duplicate names require selection and a new authorization check on resubmi
   let reads = 0;
   const server = createApp({
     translateQuestion: async (text, rules, business, entity) => {
-      assert.equal(reads, 2);
-      assert.equal(text, question);
+      assert.ok(reads >= 2);
+      assert.equal(text, reads === 2 ? question : question + '\nClarification: Office');
       assert.deepEqual(entity, { table: 'employees', key: 'employee_id', id: 12 });
       assert.equal(business, undefined);
       return { sql: 'SELECT employee_id FROM employees WHERE employee_id = 12',
@@ -41,9 +41,9 @@ test('duplicate names require selection and a new authorization check on resubmi
   }).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
-  const send = async selectedRecordId => (await fetch('http://127.0.0.1:' + server.address().port + '/api/generate-sql', {
+  const send = async (selectedRecordId, extra={}) => (await fetch('http://127.0.0.1:' + server.address().port + '/api/generate-sql', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ user, policy, question, selectedRecordId })
+    body: JSON.stringify({ user, policy, question, selectedRecordId, ...extra })
   })).json();
   const result = await send();
   assert.equal(result.status, 'NEEDS_SELECTION');
@@ -53,6 +53,10 @@ test('duplicate names require selection and a new authorization check on resubmi
   assert.match(selected.sql, /employee_id = 12/);
   assert.equal(selected.generation.metadata.resolvedRecord.label, 'Kasun Silva');
   assert.equal(reads, 2);
+  const reply = {question: question+'\nClarification: Office', selectionQuestion:question};
+  assert.equal((await send(12, reply)).generation.metadata.resolvedRecord.id,12);
+  assert.equal(reads, 3);
+  assert.equal((await send(12,{...reply,selectionQuestion:'Different'})).code,'INVALID_VALUE_SELECTION');
   assert.equal((await send(77)).code, 'LOOKUP_FAILED');
 });
 

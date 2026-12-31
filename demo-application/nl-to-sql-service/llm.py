@@ -17,6 +17,26 @@ from openai import OpenAI
 
 from profiler import time_block, log_step, trace
 
+OUTPUT_LIMIT = 10240
+RECOVERY_LIMIT = 12288
+
+
+class IncompleteOutput(ValueError):
+    """Never forward a provider-truncated draft, tool call or review."""
+
+
+def output_limit(reason, current, available):
+    """Return a larger budget for one fresh completion, or None on success."""
+    name = str(getattr(reason, "name", reason)).lower()
+    if name in ("length", "max_tokens", "max_output_tokens"):
+        increased = min(RECOVERY_LIMIT, available)
+        if increased <= current:
+            raise IncompleteOutput("Model output was cut off. No draft was released.")
+        return increased
+    if name not in ("stop", "tool_calls"):
+        raise IncompleteOutput("Model did not confirm a complete response.")
+    return None
+
 # Load environment variables
 load_dotenv()
 
@@ -86,7 +106,8 @@ def get_client():
         raise ValueError(f"Unsupported LLM_PROVIDER: {current_provider}")
 
 
-def call_llm(prompt_string: str, retries: int = 3, profiler=None, discovery=None, system=None) -> tuple[str, dict]:
+def call_llm(prompt_string: str, retries: int = 3, profiler=None, discovery=None, system=None,
+             available=RECOVERY_LIMIT) -> tuple[str, dict]:
     """
     Executes an LLM request with automatic retry-on-failure and exact token usage tracking.
     
@@ -120,6 +141,8 @@ def call_llm(prompt_string: str, retries: int = 3, profiler=None, discovery=None
     
     if discovery:
         return discovery.complete(client, active_model, messages)
+    limit = min(OUTPUT_LIMIT, available)
+    token_stats = dict(prompt_tokens=0, completion_tokens=0, total_tokens=0)
     attempt = 0
     while True:
         attempt += 1
@@ -136,9 +159,10 @@ def call_llm(prompt_string: str, retries: int = 3, profiler=None, discovery=None
                     response = client.models.generate_content(
                         model=active_model,
                         contents=prompt_string,
-                        config=types.GenerateContentConfig(temperature=0.0)
+                        config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=limit)
                     )
-                    raw_output = response.text.strip() if response.text else ""
+                    reason = response.candidates[0].finish_reason if response.candidates else None
+                    raw_output = (response.text or "").strip() if str(getattr(reason, "name", reason)).lower() == "stop" else ""
                     
                     # Extract token stats
                     usage = getattr(response, 'usage_metadata', None)
@@ -150,9 +174,10 @@ def call_llm(prompt_string: str, retries: int = 3, profiler=None, discovery=None
                     response = client.chat.completions.create(
                         model=active_model,
                         messages=messages,
-                        temperature=0.0
+                        temperature=0.0, max_tokens=limit
                     )
-                    raw_output = response.choices[0].message.content.strip() if response.choices else ""
+                    reason = response.choices[0].finish_reason if response.choices else None
+                    raw_output = (response.choices[0].message.content or "").strip() if response.choices else ""
                     
                     # Extract token stats
                     usage = getattr(response, 'usage', None)
@@ -160,17 +185,23 @@ def call_llm(prompt_string: str, retries: int = 3, profiler=None, discovery=None
                     completion_tokens = getattr(usage, 'completion_tokens', 0) if usage else 0
                     total_tokens = getattr(usage, 'total_tokens', 0) if usage else (prompt_tokens + completion_tokens)
 
-                token_stats = {
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": completion_tokens,
-                    "total_tokens": total_tokens
-                }
+                token_stats["prompt_tokens"] += prompt_tokens or 0
+                token_stats["completion_tokens"] += completion_tokens or 0
+                token_stats["total_tokens"] += total_tokens or 0
+                larger = output_limit(reason, limit, available)
+                if larger:
+                    limit = larger
+                    continue
+                if not raw_output or reason == "tool_calls":
+                    raise IncompleteOutput("No complete answer was received.")
                 
                 trace("LLM RAW OUTPUT", raw_output)
                 trace("LLM TOKEN USAGE", token_stats)
                 log_step(f"LLM Call Successful | Tokens: {prompt_tokens} in / {completion_tokens} out / {total_tokens} total")
                 return raw_output, token_stats
                 
+        except IncompleteOutput:
+            raise
         except Exception as e:
             trace("LLM ATTEMPT ERROR", {"attempt": attempt, "provider": current_provider, "model": active_model, "error": str(e)})
             err_msg = str(e)

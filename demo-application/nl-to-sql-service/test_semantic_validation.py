@@ -26,6 +26,21 @@ class MeaningTests(unittest.TestCase):
     def report(self, sql):
         return check_sql(sql,self.question,[self.label],self.catalog,"mysql")
 
+    def test_confirmed_employee_phone_mapping(self):
+        self.db.executescript("""
+            CREATE TABLE candidates (phone_number TEXT);
+            CREATE TABLE employee_contacts (employee_id INT, contact_value TEXT, contact_type TEXT);
+        """)
+        catalog, _ = read_catalog.load(self.db, "sqlite", ["candidates", "employee_contacts"], [], False, enhanced=True)
+        context = {"resolved_entity": {"table": "employees", "id": 18, "key": "employee_id"}}
+        base = "SELECT c.contact_value FROM employee_contacts c WHERE c.employee_id=18"
+        for condition, valid in [("", False), (" AND c.contact_type='PERSONAL_EMAIL'", False),
+                                 (" AND c.contact_type IN ('WORK_PHONE','PERSONAL_MOBILE')", True),
+                                 (" AND c.contact_type='HOME_PHONE'", True),
+                                 (" AND (c.contact_type='WORK_PHONE' OR c.employee_id=18)", False)]:
+            report = check_sql(base + condition, "give Alex's phone number", [], catalog, "sqlite", context)
+            self.assertEqual(not report["errors"], valid, report)
+
     def test_required_predicate(self):
         self.assertEqual(self.report(self.fixed)["status"],"Passed")
         join = "SELECT COUNT(s.id) FROM staff s JOIN jobs j ON j.id=s.job "

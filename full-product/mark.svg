@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 42">
+<path id="tile" d="M2 28Q0 29 2 30L20 39Q22 40 24 39L42 30Q44 29 42 28L24 19Q22 18 20 19Z" fill="#0d5d3b"/>
+<path fill="#137a4f" d="M2 20Q0 21 2 22L20 31Q22 32 24 31L42 22Q44 21 42 20L24 11Q22 10 20 11Z"/>
+<path fill="#137a4f" opacity=".68" d="M2 12Q0 13 2 14L20 23Q22 24 24 23L42 14Q44 13 42 12L24 3Q22 2 20 3Z"/>
+</svg>
