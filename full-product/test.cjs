@@ -88,6 +88,7 @@ test('forecast dates and bounds come from the prediction service',async()=>{
     'predict-result':{forecast:{generated:true,points:[{label:'Period',predicted:7,lower_bound:0,upper_bound:9}]}}})
   const data=await ask({question:'Forecast'})
   assert.deepEqual(data.forecast.rows,[['Period',7,0,9]])
+  assert.equal(calls.find(c=>c.route==='generate-sql').body.forecastHistory,true)
   assert.equal(calls.find(c=>c.route==='secure-query').body.purpose,'prediction')
 })
 test('anomaly checks run even without a forecast',async()=>{

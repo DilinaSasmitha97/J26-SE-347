@@ -223,7 +223,7 @@ function createApp(dependencies = {}) {
     if (grounding.status === 'NEEDS_SELECTION') return grounding;
     if (body.valueSelections && !grounding.matches.some(m=>m.mode==='selected' || m.mode==='literal')) invalidChoice();
     const draft = await translateRead(question, context.rules, settings.businessContext ? body.businessContext : undefined,
-      lookup?.entity, settings, context.effectivePolicy, grounding.matches);
+      lookup?.entity, settings, context.effectivePolicy, grounding.matches, body.forecastHistory === true);
     if (settings.enhancedAccuracy && !draft.metadata?.review?.status) {
       draft.metadata = { ...draft.metadata, review: { status: 'Unavailable', issue: 'Review missing. Check the SQL service version.' } };
     }

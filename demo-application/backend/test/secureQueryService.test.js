@@ -59,3 +59,17 @@ test('authoritative prompt rules contain resolved policy filters', () => {
   assert.match(rules, /employees\.department_id = 1/);
   assert.match(rules, /employees\.nic_number/);
 });
+
+test('only forecast reads send the history flag and the original question stays intact', async (t) => {
+  const { translateQuestion } = require('../src/services/secureQueryService');
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    bodies.push(JSON.parse(options.body));
+    return { ok: true, json: async () => ({ status: 'SUCCESS', predicted_sql: 'SELECT 1' }) };
+  });
+  await translateQuestion('List hires');
+  await translateQuestion('Predict hires', null, null, null, {}, null, [], true);
+  assert.equal('forecast_history' in bodies[0], false);
+  assert.equal(bodies[1].forecast_history, true);
+  assert.equal(bodies[1].user_query, 'Predict hires');
+});

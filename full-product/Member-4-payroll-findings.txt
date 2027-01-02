@@ -60,3 +60,49 @@ said "Total Payroll Cost". A title alone cannot establish the formula.
 Compare the generated measure, filters and historical input rows before
 attributing the difference to Member 4. Replay identical inputs through
 the forecast service to separate retrieval differences from model changes.
+
+
+Follow-up for Vonara | Hiring, overtime and resignations | 2027-01-02
+
+We replayed the monthly aggregates for tenant 101 through the prediction
+service's forecastability check. All three SQL queries returned the
+requested historical measures. LOW_SIGNAL means the best simple model's
+average one-step error exceeded 20% of the series mean. It does not by
+itself establish that the data is insufficient or unpredictable.
+
+1. Monthly hires | Forecast six months ahead
+The full series spans March 2012 through September 2026 (175 months).
+The error was 42.60%. Using only the latest 48, 36 and 24 observations
+gave 20.30%, 19.94% and 16.26% respectively. Hiring rose markedly around
+2022. The check scores recent errors against the entire window's mean,
+so older low counts can inflate the percentage. Changing the window
+also changes the fitted models. Compare windows on the same unseen
+six-month periods and report absolute errors alongside percentages.
+
+2. Monthly overtime minutes | Forecast the next quarter
+Only nine months were available, January through September 2026.
+March, June and September show peaks. The monthly default assumes a
+12-month cycle, which leaves too little history to test that seasonal
+model. The best available model scored 24.91%. Testing a three-month
+cycle instead gave 4.34% by repeating the value from three months ago.
+This is exploratory. We spotted the pattern in the same nine months
+used for scoring, with only five one-step checks. Validate on additional
+quarters before changing the default or lowering the threshold.
+
+3. Voluntary resignations | Forecast three months from 24 complete months
+SQL requested January 2025 through December 2026. The result contained
+21 monthly observations ending September 2026. The signal check passed
+at 15.70%, but the chart forecast October through December 2026.
+This repeats the payroll date issue above. If the intended target is
+January through March 2027, the first three steps bridge the gap and
+steps four through six cover the target. Show the last observed month
+and target dates explicitly. Verify coverage before treating absent
+months as zero resignations. If the target cannot be supported, explain
+the gap instead of presenting past months as future predictions.
+
+Code references in demo-application/presentation-service
+prediction.py (forecastability, assess_readiness, _next_timestamp)
+schemas.py (SEASONAL_PERIOD)
+
+These checks test historical one-step errors, not future accuracy.
+No prediction settings or algorithms were changed.

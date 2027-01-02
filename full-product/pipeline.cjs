@@ -44,7 +44,8 @@ function createPipeline(call){
     const predict=classification.prediction_needed || classification.intent==='ANOMALY_DETECTION'
     progress('Finding and checking the right information…')
     const {asked,...request}=state
-    const draft=await call('generate-sql',{...request,question,...context,engineSettings:settings})
+    const draft=await call('generate-sql',{...request,question,...context,engineSettings:settings,
+      ...(classification.prediction_needed===true ? {forecastHistory:true} : {})})
     if(draft.status==='NEEDS_SELECTION'){
       const value=draft.kind==='value'
       const name=draft.name ? '“'+draft.name+'”' : 'that name'

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
 import main
+from forecast_history import history_request
 from engine_settings import EngineSettings, effective
 from resolved_entity import ResolvedEntity, matches_entity
 import llm
@@ -48,6 +49,7 @@ def verify_entity(req: EntityCheck):
 
 
 class TranslateRequest(BaseModel):
+    forecast_history: bool = Field(False, strict=True)
     value_matches: list[dict[str, str]] = Field(default_factory=list, max_length=4)
     engine_settings: Optional[EngineSettings] = None
     allowed_tables: Optional[list[str]] = None
@@ -196,10 +198,16 @@ def translate_query(req: TranslateRequest):
                 trace("COMPILER CONNECTION UNAVAILABLE", str(connection_error))
         trace("SCHEMA SOURCE", {"db_id": req.db_id, "caller_supplied_schema": bool(req.schema_meta), "compiler_connection": conn is not None})
 
+        question = req.user_query
+        if req.forecast_history:
+            question, rules_text = history_request(
+                question, rules_text, catalog=catalog,
+                mysql=conn is not None and refinement_loop.connection_dialect(conn) == "mysql",
+            )
         sql, token_stats = main.translate(
             catalog=catalog, cache_status=cache_status, value_matches=req.value_matches,
             settings=settings, use_exemplars=False,
-            nl_query=req.user_query,
+            nl_query=question,
             schema_meta=schema_meta,
             business_context=req.business_context,
             resolved_entity=req.resolved_entity.model_dump() if req.resolved_entity else None,

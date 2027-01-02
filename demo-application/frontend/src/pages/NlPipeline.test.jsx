@@ -503,10 +503,11 @@ async function generateForecast() {
   await waitFor(() => expect(screen.getByLabelText('Generated SQL').value).toBe(sql));
 }
 
-it('a forecast question asks the gateway for the forecast-history row limit', async () => {
+it('a forecast requests historical SQL and the forecast-history row limit', async () => {
   const fetch = fakeFetch((body) => reply(classified(body.nl_query, 'TREND_ANALYSIS', ['table', 'line_chart'], true)));
   vi.stubGlobal('fetch', fetch);
   render(<NlPipeline />); await generateForecast();
+  expect(bodiesFor(fetch, '/api/generate-sql')[0].forecastHistory).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Validate & execute' }));
   await screen.findByLabelText('Prediction', {}, WAIT);
   expect(bodiesFor(fetch, '/api/secure-query')).toEqual([{ sql, question: 'How many employees?',

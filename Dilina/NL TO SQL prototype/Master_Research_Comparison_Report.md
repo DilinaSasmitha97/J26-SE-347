@@ -213,3 +213,17 @@ A hallmark of genuine scientific research is the rigorous exploration, documenta
 Natural language meta-rules in system prompts cannot resolve SQL cardinality polarity. Whether phrased positively (Stage 8B) or bidirectionally (Stage 8C), meta-rules create severe cognitive interference with the LLM's semantic reasoning. Relational cardinality alignment cannot be solved via prompt engineering; it requires post-generation execution AST validation or remains best handled by Stage 8A's uninhibited baseline reasoning.
 
 
+
+## 2027-01-02 | Forecast SQL handoff on the Alpha HR schema
+
+Member 1 diagnostic. Five forecast requests and six ordinary controls were translated three times with Qwen 2.5 Coder 32B Instruct on OpenRouter. The FastAPI handler received known prediction flags directly. The model endpoint rejected schema tools (404), including automatic discovery with the large schema. All comparison runs used tools off and pruning on. Production defaults stayed unchanged.
+
+Baseline passed 0/5 forecast SQL reviews and 10/11 compiler checks (24,670 reported tokens). Four queries selected future dates. One failed compilation. The first revision passed 1/5 strict reviews and 11/11 compiler checks (21,787 tokens). Only daily absences met the full criteria. Other errors included an incomplete month, claimed overtime, hire dates for resignations and a day number for quarters.
+
+Final revision passed 5/5 forecast SQL reviews and 11/11 compiler checks (27,707 tokens). The three single-grain cases covered monthly hires, worked overtime minutes and daily absences. Two more complex cases used a 24-complete-month resignation window and quarterly hires. Historical instructions, calendar cutoffs and metric-specific date hints replaced forecast wording only for classified prediction reads.
+
+All five final queries matched expected synthetic MySQL aggregates exactly (60, 60, 60, 24 and 20 rows). All qualified for the gateway history cap. Member 4 identified period_start and observed_value for all five. Four readiness verdicts were READY. Synthetic daily absences yielded LOW_SIGNAL. No prediction output was scored.
+
+All six ordinary SQL controls preserved their meaning across runs. Active counts, probation dates and status counts were straightforward. Monthly hires used capacity data, overtime used payroll and the 30-day hire filter lacked an upper bound. These are unresolved baseline risks. No ordinary execution accuracy estimate was made.
+
+This is a small development set reused for tuning. It does not measure Spider accuracy, live classification, end-to-end authorization, real HR results or generalization. Evidence is in demo-application/docs/forecast-history. Next evaluate unseen questions including headcount snapshots, grouped requests and sparse periods.

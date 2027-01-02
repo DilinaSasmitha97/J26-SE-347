@@ -703,7 +703,7 @@ export default function NlPipeline() {
 
   // ---- Step 1b: generate an editable draft without executing it -----------
   // Runs on Continue to SQL, or on Continue without classification after a
-  // failed classification. The classification is never added to the request.
+  // failed classification. Only the prediction flag crosses into SQL generation.
   const generateSql = async ({ fresh, withoutClassification = false, selectedRecordId, valueSelections, selectionQuestion, asked } = {}) => {
     const writing = Boolean(currentWriteIntent);
     if (busy || !(fresh || writing || classified || (withoutClassification && classificationFailed))) return;
@@ -746,7 +746,15 @@ export default function NlPipeline() {
     log('NL-TO-SQL', 'info', 'The question, optional business context and NL-to-SQL rules are forwarded to the SQL service. The gateway keeps user and policy context for validation and execution.');
 
     setGenState('loading');
-    const body = { question: q, user: u, policy: policy.value, rules: rules.value, ...(business.value && { businessContext: business.value }), ...(!writing && { engineSettings: settings, valueSelections, selectionQuestion }), selectedRecordId };
+    const body = {
+      question: q, user: u, policy: policy.value, rules: rules.value,
+      ...(business.value && { businessContext: business.value }),
+      ...(!writing && { engineSettings: settings, valueSelections, selectionQuestion }),
+      selectedRecordId
+    };
+    if (!writing && !withoutClassification && classificationResult?.prediction_needed === true) {
+      body.forecastHistory = true;
+    }
     log('NL-TO-SQL', 'info', 'POST /api/generate-sql → backend gateway. Generate a SQL draft for review before validation and execution.', body);
     const timeout = !writing && settings.enhancedAccuracy ? 250000 : PIPELINE_TIMEOUT_MS;
     const res = await postJson(GENERATE_SQL_URL, body, timeout);
